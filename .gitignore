@@ -1,0 +1,9 @@
+/build/
+/dist/
+/dist-local/
+node_modules/
+/web/dist/
+# local work folders of tools
+/.*/
+!/.github/
+.DS_Store

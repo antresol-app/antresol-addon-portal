@@ -1,0 +1,65 @@
+/* A title in a large sheet: the poster beside what is known of it. Tokens only. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  width: 100%;
+  text-align: left;
+}
+.head {
+  display: flex;
+  gap: var(--s-4);
+  align-items: center;
+}
+.poster {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 128px;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--r-card);
+  background: var(--fill-3);
+  color: var(--label-3);
+}
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.facts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1h);
+  min-width: 0;
+}
+.line {
+  font: var(--t-subhead);
+  color: var(--label-2);
+}
+.text {
+  margin: 0;
+  font: var(--t-subhead);
+  color: var(--label);
+  white-space: pre-line;
+}
+.loading {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: var(--s-10) 0;
+}
+.problem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: var(--s-6) 0;
+}
+@media (max-width: 699px) {
+  .poster {
+    width: 96px;
+  }
+}

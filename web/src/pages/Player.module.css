@@ -1,0 +1,11 @@
+/* before the core's player takes the window over */
+.wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  min-height: 100dvh;
+  padding: var(--s-6);
+  background: var(--bg);
+}

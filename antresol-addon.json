@@ -1,0 +1,16 @@
+{
+  "id": "portal",
+  "name": { "ru": "Медиатека провайдера", "en": "Provider Library" },
+  "description": {
+    "ru": "Фильмы и сериалы из видеотеки IPTV-провайдера по ссылке, которую он выдаёт",
+    "en": "Films and series from your IPTV provider's video library, by the link it gives you"
+  },
+  "version": "0.1.0",
+  "author": "Antresol",
+  "homepage": "https://github.com/antresol-app/antresol-addon-portal",
+  "contract": 1,
+  "minCore": "0.8.100",
+  "platforms": {},
+  "access": "adults",
+  "permissions": ["metadata"]
+}

@@ -1,0 +1,11 @@
+.title {
+  margin-bottom: var(--s-5);
+  font: var(--t-title-1);
+  letter-spacing: var(--track-display);
+}
+.error {
+  margin-top: var(--s-3);
+}
+.form {
+  width: 100%;
+}
