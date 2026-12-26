@@ -303,7 +303,7 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, uid, sid, name str
 		return
 	}
 	br := bufio.NewReaderSize(resp.Body, 32<<10)
-	head, _ := br.Peek(64)
+	head, _ := br.Peek(3 * tsPacket) // enough to tell MPEG-TS
 	if isPlaylist(head) {
 		b, err := io.ReadAll(io.LimitReader(br, maxPlaylist+1))
 		if err != nil || len(b) > maxPlaylist || resp.StatusCode != http.StatusOK {
@@ -316,6 +316,10 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, uid, sid, name str
 	if root {
 		writeError(w, http.StatusBadGateway, ErrFormat.Error())
 		return
+	}
+	body := io.Reader(br)
+	if at, ok := rangeStart(resp.Header.Get("Content-Range")); ok && looksTS(head, at) {
+		body = fixTS(br, at)
 	}
 	h := w.Header()
 	h.Set("Content-Type", mediaType(resp.Header.Get("Content-Type")))
@@ -341,7 +345,7 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, uid, sid, name str
 	buf := make([]byte, 32<<10)
 	for {
 		idle.Reset(readIdle)
-		n, err := br.Read(buf)
+		n, err := body.Read(buf)
 		idle.Stop() // a slow player is not a stalled source
 		if n > 0 {
 			rc.SetWriteDeadline(time.Now().Add(writeTimeout))
