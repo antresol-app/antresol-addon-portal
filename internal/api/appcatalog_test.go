@@ -227,10 +227,17 @@ func TestCatalogSortsAreSections(t *testing.T) {
 	if got := w.items("movie", "", "", ""); got.Items[0].Ref != "t:101" || len(got.Items) != 30 {
 		t.Error(refs(got))
 	}
-	// a filter runs over the whole library: with a genre the sort has no say
+	// a filter runs over the whole library: no sort works with a genre, so
+	// none is named for it and one sent all the same is ignored
+	if _, out := w.do(adult, "GET", "/api/app/catalog?kind=movie", ""); strings.Contains(out, "genreSorts") {
+		t.Error(out)
+	}
 	drama := w.genre("Драмы")
-	if a, b := w.items("movie", drama, newest, ""), w.items("movie", drama, "", ""); !slices.Equal(refs(a), refs(b)) {
-		t.Error(refs(a), refs(b))
+	plain := w.items("movie", drama, "", "")
+	for _, order := range []string{newest, "c99", "rating"} {
+		if got := w.items("movie", drama, order, ""); !slices.Equal(refs(got), refs(plain)) {
+			t.Error(order, refs(got))
+		}
 	}
 }
 

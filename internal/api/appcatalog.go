@@ -3,7 +3,7 @@ package api
 // The apps' catalogue (the optional part of the app protocol): the library's
 // films or series as a poster grid.
 //
-//	GET  /api/app/catalog?kind=                           {genres, sorts}
+//	GET  /api/app/catalog?kind=                           {genres, sorts, genreSorts?}
 //	GET  /api/app/catalog/items?kind=&genre=&sort=&cursor= {items, cursor?}
 //	POST /api/app/catalog/open {kind, ref}                {tmdbId} or {way, ref}
 //
@@ -11,8 +11,9 @@ package api
 // and groups of filters, and both are read without knowing their words: the
 // genres are the group whose choices are the genres the server's metadata
 // names; the sorts are the sections that hold the kind (a new films' section,
-// say). A filter works over the whole library only, so with a genre chosen the
-// sort has no say and the kind is picked out here, page after page.
+// say). A filter works over the whole library only, so with a genre chosen no
+// sort works (genreSorts is left out, a sort sent all the same is ignored) and
+// the kind is picked out here, page after page.
 
 import (
 	"context"
@@ -358,6 +359,9 @@ func (a *API) appCatalogItems(c *call) {
 	kind, genre, order := q.Get("kind"), q.Get("genre"), q.Get("sort")
 	if !kindParam(c, kind) {
 		return
+	}
+	if genre != "" {
+		order = "" // no sort works with a genre
 	}
 	bad := func() { c.error(http.StatusBadRequest, "Неверный запрос") }
 	ctx, cancel := context.WithTimeout(c.r.Context(), catalogBudget)
