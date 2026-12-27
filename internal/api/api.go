@@ -30,9 +30,16 @@ const (
 	mediaBase = Base + "media/"
 )
 
-// Titles says what a film or series of the server is called (tmdb.Client).
+// Titles is what the server's metadata says of films and series
+// (tmdb.Client).
 type Titles interface {
+	// Want is what a film or series of the server is called.
 	Want(ctx context.Context, kind string, tmdbID int) (portal.Want, error)
+	// Search finds the films or series of a name, of one year when it is not
+	// 0; false: there are more than were read.
+	Search(ctx context.Context, kind, query string, year int) ([]portal.Candidate, bool, error)
+	// Genres are the names of the genres of a kind, in lang.
+	Genres(ctx context.Context, kind, lang string) ([]string, error)
 }
 
 // Config is what the routes work on.
@@ -55,7 +62,13 @@ type API struct {
 	matches map[string]match
 	plays   map[string]played
 	offers  map[offerKey]*offerLook
+	// the apps' catalogue: what titles' entries were found to be, which
+	// sections hold which kind, and the genres' names (they too under mu)
+	opened   map[openKey]opened
+	sections sectionShares
+	genres   map[string]genreNames
 
+	openSlots  chan struct{} // the entries being looked up in the metadata
 	offerSlots chan struct{} // the offers' lookups going on
 	looking    sync.WaitGroup
 }
@@ -63,7 +76,8 @@ type API struct {
 // New is the API on what the store holds.
 func New(cfg Config) *API {
 	a := &API{cfg: cfg, matches: map[string]match{}, plays: map[string]played{},
-		offers: map[offerKey]*offerLook{}, offerSlots: make(chan struct{}, lookupsAtOnce)}
+		offers: map[offerKey]*offerLook{}, offerSlots: make(chan struct{}, lookupsAtOnce),
+		opened: map[openKey]opened{}, genres: map[string]genreNames{}, openSlots: make(chan struct{}, opensAtOnce)}
 	a.proxy = stream.New(stream.Options{Base: mediaBase, Allow: a.hostPort, Secret: a.key})
 	if raw := cfg.Store.Link(); raw != "" {
 		if l, err := portal.ParseLink(raw); err == nil {
@@ -109,6 +123,8 @@ func (a *API) setLink(l portal.Link) error {
 	clear(a.matches)
 	clear(a.plays)
 	clear(a.offers)
+	clear(a.opened)
+	a.sections = sectionShares{}
 	return nil
 }
 
@@ -193,7 +209,7 @@ func (c *call) fail(err error) {
 		c.error(http.StatusNotFound, "Не найдено")
 	case errors.Is(err, portal.ErrRefused):
 		c.error(http.StatusBadGateway, "Провайдер отклонил запрос")
-	case errors.Is(err, portal.ErrNoAnswer):
+	case errors.Is(err, portal.ErrNoAnswer), errors.Is(err, context.DeadlineExceeded):
 		c.error(http.StatusBadGateway, "Провайдер не отвечает")
 	case errors.Is(err, portal.ErrBadAnswer):
 		c.error(http.StatusBadGateway, "Непонятный ответ провайдера")
@@ -309,5 +325,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/app/progress", a.linked(a.appProgress))
 	mux.HandleFunc("DELETE /api/app/play/{session}", a.linked(a.closeRoute))
 	mux.HandleFunc("GET /api/app/state", a.linked(a.appState))
+	mux.HandleFunc("GET /api/app/catalog", a.linked(a.appCatalog))
+	mux.HandleFunc("GET /api/app/catalog/items", a.linked(a.appCatalogItems))
+	mux.HandleFunc("POST /api/app/catalog/open", a.linked(a.appCatalogOpen))
 	return mux
 }

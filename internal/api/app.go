@@ -22,7 +22,9 @@ import (
 //
 // A row's ref is opaque to the app: «f:<film>», «s:<season>» or
 // «e:<season>:<episode>». The ref of an offer (offers.go) may end in
-// «@<height>»: no quality above it is played.
+// «@<height>»: no quality above it is played. The catalogue (appcatalog.go)
+// names an entry «t:<film or season>»: its step is the entry's title, and it
+// comes with no tmdbId.
 
 const (
 	wayWatch      = "watch"
@@ -71,7 +73,7 @@ type appCall struct {
 
 // ref is a row's ref taken apart.
 type ref struct {
-	kind         byte // 'f', 's' or 'e'
+	kind         byte // 'f', 's', 'e' or 't'
 	fid, episode int64
 	height       int // the tallest picture to play (0: any)
 }
@@ -81,7 +83,7 @@ func parseRef(s string) (ref, bool) {
 	height := 0
 	if capped {
 		n, err := strconv.Atoi(cap)
-		if err != nil || n <= 0 || n > 4320 || strings.HasPrefix(s, "s:") {
+		if err != nil || n <= 0 || n > 4320 || strings.HasPrefix(s, "s:") || strings.HasPrefix(s, "t:") {
 			return ref{}, false
 		}
 		height = n
@@ -100,11 +102,12 @@ func parseRef(s string) (ref, bool) {
 			r.episode, err2 = strconv.ParseInt(p[2], 10, 64)
 		}
 	}
-	ok := len(p) == want && err1 == nil && err2 == nil && r.fid > 0 && strings.ContainsRune("fse", rune(r.kind))
+	ok := len(p) == want && err1 == nil && err2 == nil && r.fid > 0 && strings.ContainsRune("fset", rune(r.kind))
 	return r, ok && (r.kind != 'e' || r.episode > 0)
 }
 
-func filmRef(fid int64) string { return "f:" + strconv.FormatInt(fid, 10) }
+func filmRef(fid int64) string  { return "f:" + strconv.FormatInt(fid, 10) }
+func entryRef(fid int64) string { return "t:" + strconv.FormatInt(fid, 10) }
 func episodeRef(fid, episode int64) string {
 	return "e:" + strconv.FormatInt(fid, 10) + ":" + strconv.FormatInt(episode, 10)
 }
@@ -122,8 +125,10 @@ func (r ref) encode() string {
 }
 
 func (a *API) appInfo(c *call) {
-	c.json(map[string]any{"v": 1, "ways": []appWay{{ID: wayWatch, Label: tr(c.lang, "Провайдер"), Icon: "film", Role: "watch",
-		Kinds: []string{"movie", "series"}, Scope: "any", Episodes: true}}})
+	label := tr(c.lang, "Провайдер")
+	c.json(map[string]any{"v": 1, "ways": []appWay{{ID: wayWatch, Label: label, Icon: "film", Role: "watch",
+		Kinds: []string{"movie", "series"}, Scope: "any", Episodes: true}},
+		"catalog": map[string]any{"label": label, "kinds": []string{"movie", "series"}}})
 }
 
 // readCall reads and checks a step or run; false: the answer is written.
@@ -136,7 +141,8 @@ func (a *API) readCall(c *call) (appCall, bool) {
 		c.fail(errNotFound) // the way is gone: the app asks again what there is
 		return in, false
 	}
-	if (in.Kind != "movie" && in.Kind != "series") || in.TMDBID <= 0 || in.Season < 0 || in.Episode < 0 {
+	// a ref says what is meant by itself
+	if (in.Kind != "movie" && in.Kind != "series") || in.TMDBID < 0 || (in.TMDBID == 0 && in.Ref == "") || in.Season < 0 || in.Episode < 0 {
 		c.error(http.StatusBadRequest, "Неверный запрос")
 		return in, false
 	}
@@ -158,6 +164,66 @@ func minutes(c *call, n int) string {
 	return strconv.Itoa(n) + " " + tr(c.lang, "мин")
 }
 
+// filmStep are a film's versions as rows.
+func filmStep(c *call, items []portal.Item) appStep {
+	step := appStep{Title: tr(c.lang, "Версия"), Rows: []appRow{}}
+	for _, it := range items {
+		row := appRow{Ref: filmRef(it.FID), Label: version(c, it), Detail: minutes(c, it.Duration), Final: true}
+		if len(items) == 1 {
+			row.Label, row.Badges = tr(c.lang, "Смотреть"), badges(it)
+		}
+		step.Rows = append(step.Rows, row)
+	}
+	return step
+}
+
+// seasonStep are a series' seasons as rows.
+func seasonStep(c *call, seasons []season, last int64) appStep {
+	step := appStep{Title: tr(c.lang, "Сезон"), Rows: []appRow{}}
+	for _, s := range seasons {
+		step.Rows = append(step.Rows, appRow{Ref: "s:" + strconv.FormatInt(s.FID, 10),
+			Label: tr(c.lang, "Сезон") + " " + strconv.Itoa(s.Number), Current: s.FID == last})
+	}
+	return step
+}
+
+// entryStep is the step of a catalogue entry: a film's versions or a series'
+// seasons. A series of one season has none to choose: false, and the step goes
+// on to its episodes.
+func (a *API) entryStep(c *call, kind string, fid int64) bool {
+	ctx := c.r.Context()
+	f, err := c.lib.Flick(ctx, fid, false)
+	if err != nil {
+		c.fail(err)
+		return true
+	}
+	if f.Multi() != (kind == "series") {
+		c.fail(errNotFound)
+		return true
+	}
+	if f.Multi() {
+		seasons := a.seasonsOf(ctx, c.lib, f)
+		if len(seasons) < 2 {
+			return false
+		}
+		last, _ := a.cfg.Store.Latest(c.uid, c.lib.Link().HostPort(), portal.Key(f.Title))
+		c.json(seasonStep(c, seasons, last.FID))
+		return true
+	}
+	// the film's other versions, when the library certainly has some
+	l, err := c.lib.Search(ctx, portal.ParseTitle(f.Title).Name, "")
+	if err != nil {
+		c.fail(err)
+		return true
+	}
+	items := portal.Match(l.Items, portal.Want{Kind: kind, Titles: []string{f.Title}, Year: f.Year})
+	if !slices.ContainsFunc(items, func(it portal.Item) bool { return it.FID == fid }) {
+		items = []portal.Item{f.Item}
+	}
+	c.json(filmStep(c, items))
+	return true
+}
+
 func (a *API) appStep(c *call) {
 	in, ok := a.readCall(c)
 	if !ok {
@@ -167,8 +233,11 @@ func (a *API) appStep(c *call) {
 	var fid int64
 	if in.Ref != "" {
 		r, ok := parseRef(in.Ref)
-		if !ok || r.kind != 's' {
+		if !ok || (r.kind != 's' && r.kind != 't') {
 			c.error(http.StatusBadRequest, "Неверный запрос")
+			return
+		}
+		if r.kind == 't' && a.entryStep(c, in.Kind, r.fid) {
 			return
 		}
 		fid = r.fid
@@ -185,15 +254,7 @@ func (a *API) appStep(c *call) {
 			c.json(nothing)
 			return
 		case in.Kind == "movie":
-			step := appStep{Title: tr(c.lang, "Версия"), Rows: []appRow{}}
-			for _, it := range items {
-				row := appRow{Ref: filmRef(it.FID), Label: version(c, it), Detail: minutes(c, it.Duration), Final: true}
-				if len(items) == 1 {
-					row.Label, row.Badges = tr(c.lang, "Смотреть"), badges(it)
-				}
-				step.Rows = append(step.Rows, row)
-			}
-			c.json(step)
+			c.json(filmStep(c, items))
 			return
 		case in.Season > 0:
 			i := slices.IndexFunc(items, func(it portal.Item) bool { return portal.SeasonNumber(it) == in.Season })
@@ -206,12 +267,11 @@ func (a *API) appStep(c *call) {
 			fid = items[0].FID
 		default:
 			last, _ := a.cfg.Store.Latest(c.uid, c.lib.Link().HostPort(), portal.Key(items[0].Title))
-			step := appStep{Title: tr(c.lang, "Сезон"), Rows: []appRow{}}
+			seasons := []season{}
 			for _, it := range items {
-				step.Rows = append(step.Rows, appRow{Ref: "s:" + strconv.FormatInt(it.FID, 10),
-					Label: tr(c.lang, "Сезон") + " " + strconv.Itoa(portal.SeasonNumber(it)), Current: it.FID == last.FID})
+				seasons = append(seasons, season{FID: it.FID, Number: portal.SeasonNumber(it)})
 			}
-			c.json(step)
+			c.json(seasonStep(c, seasons, last.FID))
 			return
 		}
 	}
@@ -301,7 +361,7 @@ func (a *API) appRun(c *call) {
 	var r ref
 	switch {
 	case in.Ref != "":
-		if r, ok = parseRef(in.Ref); !ok || r.kind == 's' {
+		if r, ok = parseRef(in.Ref); !ok || r.kind == 's' || r.kind == 't' {
 			c.error(http.StatusBadRequest, "Неверный запрос")
 			return
 		}

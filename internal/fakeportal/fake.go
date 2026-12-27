@@ -24,6 +24,10 @@ const Key = "fake0key1234"
 // the playlists are made up and do not play.
 type Fake struct {
 	Media string
+	// PerPage is how many entries a page of a list holds (0: 12).
+	PerPage int
+	// New adds a section of new entries, films and series together.
+	New bool
 	// Calls counts the requests of the API.
 	Calls atomic.Int32
 }
@@ -41,28 +45,33 @@ type title struct {
 	// seasons: episodes (0: a film)
 	episodes int
 	imdb     float64
+	genre    string
 }
 
 const perPage = 12
 
+// genres are the choices of the genre filter; the last two have no titles.
+var genres = [][2]string{{"Драмы", "drama"}, {"Комедии", "comedy"}, {"Фантастика", "scifi"}, {"Биографии", "bio"}}
+
 func films() []title {
 	out := []title{
-		{fid: 101, name: "Маяк на краю", year: 1999, duration: 112, imdb: 7.9},
-		{fid: 102, name: "Маяк на краю 4K", year: 1999, duration: 112, uhd: true, imdb: 7.9},
-		{fid: 103, name: "Тихая гавань", year: 2015, duration: 97, imdb: 6.4},
-		{fid: 104, name: "Очень длинное название фильма, которое не помещается в одну строку на телефоне", year: 2021, duration: 131, hdr: true},
+		{fid: 101, name: "Маяк на краю", year: 1999, duration: 112, imdb: 7.9, genre: "drama"},
+		{fid: 102, name: "Маяк на краю 4K", year: 1999, duration: 112, uhd: true, imdb: 7.9, genre: "drama"},
+		{fid: 103, name: "Тихая гавань", year: 2015, duration: 97, imdb: 6.4, genre: "drama"},
+		{fid: 104, name: "Очень длинное название фильма, которое не помещается в одну строку на телефоне", year: 2021, duration: 131, hdr: true, genre: "comedy"},
 	}
 	for i := 1; i <= 30; i++ {
-		out = append(out, title{fid: 200 + i, name: fmt.Sprintf("Пробный фильм %d", i), year: 1990 + i, duration: 90, imdb: 5.5})
+		out = append(out, title{fid: 200 + i, name: fmt.Sprintf("Пробный фильм %d", i), year: 1990 + i, duration: 90, imdb: 5.5,
+			genre: genres[i%2][1]})
 	}
 	return out
 }
 
 func series() []title {
 	return []title{
-		{fid: 302, name: "Северный ветер. Сезон 2.", year: 2011, duration: 45, episodes: 3, imdb: 8.1},
-		{fid: 301, name: "Северный ветер. Сезон 1.", year: 2010, duration: 45, episodes: 4, imdb: 8.1},
-		{fid: 310, name: "Долгая зима. Сезон 1.", year: 2022, duration: 50, episodes: 2},
+		{fid: 302, name: "Северный ветер. Сезон 2.", year: 2011, duration: 45, episodes: 3, imdb: 8.1, genre: "drama"},
+		{fid: 301, name: "Северный ветер. Сезон 1.", year: 2010, duration: 45, episodes: 4, imdb: 8.1, genre: "drama"},
+		{fid: 310, name: "Долгая зима. Сезон 1.", year: 2022, duration: 50, episodes: 2, genre: "comedy"},
 	}
 }
 
@@ -101,8 +110,12 @@ func streamURL(base string, fid, episode int) string {
 
 func list(f *Fake, base string, all []title, body obj) obj {
 	offset, _ := body["offset"].(float64)
+	size := f.PerPage
+	if size <= 0 {
+		size = perPage
+	}
 	o := max(0, min(int(offset), len(all)))
-	end := min(o+perPage, len(all))
+	end := min(o+size, len(all))
 	items := []any{}
 	for _, t := range all[o:end] {
 		items = append(items, f.item(base, t))
@@ -136,24 +149,36 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 	// as the real one: a filter is its own request over the whole library,
 	// and inside a section it is not read
 	if body["cmd"] == nil && body["filter"] == "on" {
-		send(list(f, base, byYears(append(films(), series()...), body["years"]), body))
+		send(list(f, base, byGenre(byYears(append(films(), series()...), body["years"]), body["genre"]), body))
 		return
 	}
 	switch body["cmd"] {
 	case nil:
-		send(obj{"type": "videoportal", "items": []any{
+		sections := []any{
 			obj{"type": "category", "title": "фильмы", "request": obj{"cmd": "flicks", "fid": 1, "offset": 0, "limit": 0}},
 			obj{"type": "category", "title": "сериалы", "request": obj{"cmd": "flicks", "fid": 2, "offset": 0, "limit": 0}},
-		}, "controls": obj{"search": obj{"request": obj{"cmd": "search", "query": "{USERINPUT}"}}, "filters": []any{
+		}
+		if f.New {
+			sections = append([]any{obj{"type": "category", "title": "новинки", "request": obj{"cmd": "flicks", "fid": 3}}}, sections...)
+		}
+		choices := []any{}
+		for _, g := range genres {
+			choices = append(choices, obj{"title": g[0], "request": obj{"filter": "on", "genre": g[1]}})
+		}
+		send(obj{"type": "videoportal", "items": sections, "controls": obj{"search": obj{"request": obj{"cmd": "search", "query": "{USERINPUT}"}}, "filters": []any{
 			obj{"type": "enum", "title": "Год", "items": []any{
 				obj{"title": "2011-2021", "request": obj{"filter": "on", "years": "2011-2021"}},
 				obj{"title": "1999", "request": obj{"filter": "on", "years": "1999"}},
 			}},
+			obj{"type": "enum", "title": "Жанр", "items": choices},
 		}}})
 	case "flicks":
 		all := films()
-		if int(fid) == 2 {
+		switch int(fid) {
+		case 2:
 			all = series()
+		case 3:
+			all = append(series()[:1], films()[:3]...)
 		}
 		send(list(f, base, all, body))
 	case "search":
@@ -192,6 +217,21 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 	default:
 		send(obj{"type": "error"})
 	}
+}
+
+// byGenre keeps the titles of a genre.
+func byGenre(all []title, v any) []title {
+	genre, ok := v.(string)
+	if !ok {
+		return all
+	}
+	kept := all[:0:0]
+	for _, t := range all {
+		if t.genre == genre {
+			kept = append(kept, t)
+		}
+	}
+	return kept
 }
 
 // byYears keeps the titles of «1999» or «2011-2021».

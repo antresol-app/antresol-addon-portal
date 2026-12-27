@@ -127,6 +127,7 @@ var everyRoute = []struct{ method, path string }{
 	{"GET", "/api/match?kind=movie&tmdbId=1"}, {"POST", "/api/play"}, {"PUT", "/api/progress"}, {"GET", "/api/img/x"},
 	{"GET", "/api/media/s/index.m3u8"}, {"DELETE", "/api/media/s"}, {"GET", "/api/app"}, {"POST", "/api/app/step"},
 	{"POST", "/api/app/run"}, {"PUT", "/api/app/progress"}, {"DELETE", "/api/app/play/s"}, {"GET", "/api/app/state"},
+	{"GET", "/api/app/catalog?kind=movie"}, {"GET", "/api/app/catalog/items?kind=movie"}, {"POST", "/api/app/catalog/open"},
 }
 
 var adminRoutes = []struct{ method, path string }{
@@ -222,7 +223,7 @@ func TestBrowse(t *testing.T) {
 			Options []struct{ ID, Title string }
 		}
 	}](w, adult, "/api/catalog")
-	if !c.Configured || len(c.Categories) != 2 || c.Categories[0].Title != "Фильмы" || len(c.Filters) != 1 || len(c.Filters[0].Options) != 2 {
+	if !c.Configured || len(c.Categories) != 2 || c.Categories[0].Title != "Фильмы" || len(c.Filters) != 2 || len(c.Filters[0].Options) != 2 {
 		t.Fatalf("%+v", c)
 	}
 	p1 := get[cards](w, adult, "/api/list?cat=1")

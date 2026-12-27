@@ -29,6 +29,11 @@ const (
 	flickTTL  = 10 * time.Minute
 	// errorTTL keeps a failure, so that a library that is down is not hammered.
 	errorTTL = 5 * time.Second
+
+	// The pages of the apps' catalogue are walked one after another: they
+	// are kept longer and take no more than listsAtOnce of the requests.
+	catalogTTL  = 10 * time.Minute
+	listsAtOnce = 2
 )
 
 // The failures of a request. None of them holds the address or the key.
@@ -44,6 +49,7 @@ type Client struct {
 	http *http.Client
 	now  func() time.Time
 	sem  chan struct{}
+	lane chan struct{} // the catalogue's own bound, within sem's
 
 	mu    sync.Mutex
 	cache map[string]*call
@@ -63,7 +69,8 @@ type call struct {
 func NewClient(link Link, hc *http.Client) *Client {
 	c := *hc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{link: link, http: &c, now: time.Now, sem: make(chan struct{}, atOnce), cache: map[string]*call{}}
+	return &Client{link: link, http: &c, now: time.Now, sem: make(chan struct{}, atOnce),
+		lane: make(chan struct{}, listsAtOnce), cache: map[string]*call{}}
 }
 
 // Link is the library's link.
@@ -73,6 +80,11 @@ func (c *Client) Link() Link { return c.link }
 // when the same was asked within ttl (fresh: asks anew). The request goes on
 // when its first asker leaves, for the others who wait for it.
 func (c *Client) ask(ctx context.Context, req Request, ttl time.Duration, fresh bool) ([]byte, error) {
+	return c.askIn(ctx, nil, req, ttl, fresh)
+}
+
+// askIn is ask whose request, if it has to be made, waits in lane first.
+func (c *Client) askIn(ctx context.Context, lane chan struct{}, req Request, ttl time.Duration, fresh bool) ([]byte, error) {
 	raw, err := json.Marshal(req) // keys sorted: one spelling per request
 	if err != nil {
 		return nil, ErrBadAnswer
@@ -85,7 +97,7 @@ func (c *Client) ask(ctx context.Context, req Request, ttl time.Duration, fresh 
 		c.prune()
 		cl = &call{done: make(chan struct{})}
 		c.cache[key] = cl
-		go c.run(req, cl, ttl)
+		go c.run(lane, req, cl, ttl)
 	}
 	c.mu.Unlock()
 	select {
@@ -115,7 +127,12 @@ func (c *Client) prune() {
 	}
 }
 
-func (c *Client) run(req Request, cl *call, ttl time.Duration) {
+func (c *Client) run(lane chan struct{}, req Request, cl *call, ttl time.Duration) {
+	if lane != nil {
+		// each one ahead is bounded by timeout, so this ends
+		lane <- struct{}{}
+		defer func() { <-lane }()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
 	defer cancel()
 	select {
@@ -186,7 +203,11 @@ func (c *Client) send(ctx context.Context, req Request) ([]byte, error) {
 }
 
 func (c *Client) answer(ctx context.Context, req Request, ttl time.Duration) (answer, error) {
-	raw, err := c.ask(ctx, req, ttl, false)
+	return parse(c.ask(ctx, req, ttl, false))
+}
+
+// parse is the outer shape of what ask returns.
+func parse(raw []byte, err error) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
@@ -222,6 +243,15 @@ func (c *Client) Check(ctx context.Context) (Root, error) {
 // List is the page a request names.
 func (c *Client) List(ctx context.Context, req Request) (List, error) {
 	a, err := c.answer(ctx, req, listTTL)
+	if err != nil {
+		return List{}, err
+	}
+	return listOf(a), nil
+}
+
+// CatalogPage is List for the apps' catalogue.
+func (c *Client) CatalogPage(ctx context.Context, req Request) (List, error) {
+	a, err := parse(c.askIn(ctx, c.lane, req, catalogTTL, false))
 	if err != nil {
 		return List{}, err
 	}

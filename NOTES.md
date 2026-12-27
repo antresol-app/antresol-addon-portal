@@ -1,5 +1,5 @@
-- Play can start a film or an episode from your provider by itself: before you press it, the addon tells the server which qualities, HDR and sound your provider has, without starting a stream. A lower quality picked this way stays at that quality or below. Needs Antresol 0.8.107.
+- The provider's films and series can be browsed as posters, by genre, inside Films and Series in TV apps that show addons' catalogues.
 
 ---
 
-- «Смотреть» может само запустить фильм или серию у вашего провайдера: ещё до нажатия расширение сообщает серверу, какие там качества, HDR и звук, не открывая просмотр. Выбранное так качество пониже выше него не поднимается. Нужна Antresol 0.8.107.
+- Фильмы и сериалы провайдера можно листать обложками, с выбором жанра, прямо в разделах «Фильмы» и «Сериалы» — в телеприложениях, которые показывают каталоги расширений.

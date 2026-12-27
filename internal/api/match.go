@@ -18,18 +18,26 @@ const (
 
 type match struct {
 	items []portal.Item
+	known bool // the server said what the title is
 	until time.Time
 }
 
 // match is the library's entries that certainly are the server's title: a
 // film's versions or a series' seasons; none when unsure.
 func (a *API) match(ctx context.Context, lib *portal.Client, kind string, tmdbID int) ([]portal.Item, error) {
+	items, _, err := a.lookUp(ctx, lib, kind, tmdbID)
+	return items, err
+}
+
+// lookUp is match, and whether the server could say what the title is: if not,
+// no entries says nothing about the library.
+func (a *API) lookUp(ctx context.Context, lib *portal.Client, kind string, tmdbID int) ([]portal.Item, bool, error) {
 	key := kind + ":" + strconv.Itoa(tmdbID)
 	a.mu.Lock()
 	m, ok := a.matches[key]
 	a.mu.Unlock()
 	if ok && time.Now().Before(m.until) {
-		return m.items, nil
+		return m.items, m.known, nil
 	}
 	ttl := matchTTL
 	var found []portal.Item
@@ -47,7 +55,7 @@ func (a *API) match(ctx context.Context, lib *portal.Client, kind string, tmdbID
 			asked = append(asked, portal.Key(q))
 			l, err := lib.Search(ctx, q, "")
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if found = portal.Match(l.Items, want); len(found) > 0 {
 				break
@@ -55,7 +63,7 @@ func (a *API) match(ctx context.Context, lib *portal.Client, kind string, tmdbID
 		}
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -63,9 +71,9 @@ func (a *API) match(ctx context.Context, lib *portal.Client, kind string, tmdbID
 		clear(a.matches)
 	}
 	if a.client.Load() == lib {
-		a.matches[key] = match{found, time.Now().Add(ttl)}
+		a.matches[key] = match{found, err == nil, time.Now().Add(ttl)}
 	}
-	return found, nil
+	return found, err == nil, nil
 }
 
 // matchRoute: GET /api/match?kind=movie|series&tmdbId= — whether the library

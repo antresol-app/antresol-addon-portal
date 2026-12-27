@@ -14,6 +14,13 @@ type Want struct {
 	Seasons map[int]int
 }
 
+// Candidate is a film or a series the server's metadata finds by a name.
+type Candidate struct {
+	ID     int
+	Titles []string // the title and the original one
+	Year   int      // a series: the first season's
+}
+
 // sameLength is how far two entries of one name and year may differ in
 // length and still be versions of one film.
 const sameLength = 15
