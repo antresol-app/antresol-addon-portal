@@ -7,4 +7,6 @@ export const playPath = (fid: number, episode = 0) => `/addons/portal/play/${fid
 export interface PlayState {
   /** Where to start, seconds (else the saved place). */
   startSec?: number
+  /** An offer of a lower picture: no quality above this height while the player chooses («Авто»). */
+  maxHeight?: number
 }

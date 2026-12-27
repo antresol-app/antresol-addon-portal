@@ -6,27 +6,12 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { errorText, getTitle, play, saveProgress, stopPlay, type Title } from '../api'
 import { useT } from '../i18n'
+import { capped, takeOpened } from '../offer'
 import { libraryPath, playPath, type PlayState } from '../paths'
+import { keepQuality, savedQuality } from '../quality'
 import styles from './Player.module.css'
 
 const { Button, InlineError, Player: CorePlayer, Spinner } = ui
-
-const QUALITY = 'antresol.portal.quality'
-
-const savedQuality = () => {
-  try {
-    return localStorage.getItem(QUALITY) ?? ''
-  } catch {
-    return ''
-  }
-}
-const keepQuality = (q: string) => {
-  try {
-    localStorage.setItem(QUALITY, q)
-  } catch {
-    /* private mode */
-  }
-}
 
 export function Player() {
   // video and music never play over each other (ui.Player does not do it)
@@ -44,7 +29,9 @@ function Session({ fid, episode, given }: { fid: number; episode: number; given?
   const [data, setData] = useState<Title | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const quality = useRef(savedQuality())
+  // the height an offer asked for: it holds while the player chooses («Авто»)
+  const cap = (location.state as PlayState | null)?.maxHeight
+  const quality = useRef(cap ? '' : savedQuality())
 
   useEffect(() => {
     const ac = new AbortController()
@@ -75,18 +62,23 @@ function Session({ fid, episode, given }: { fid: number; episode: number; given?
   )
 
   const start = useCallback(
-    (_f: MediaFile, body: PlayRequest) =>
-      play({
+    (_f: MediaFile, body: PlayRequest) => {
+      const asked = typeof body.quality === 'string' ? body.quality : quality.current
+      // the first play of an offer: its stream is already open
+      const ready = body.replaceSession || body.refresh ? null : takeOpened(fid, episode, asked)
+      if (ready) return Promise.resolve(ready)
+      return play({
         fid,
         episode,
-        quality: typeof body.quality === 'string' ? body.quality : quality.current,
+        quality: asked,
         startSec: body.startSec ?? 0,
-        caps: body.caps,
+        caps: capped(body.caps, cap),
         audioIndex: body.audioIndex,
         replaceSession: body.replaceSession,
         refresh: body.refresh,
-      }),
-    [fid, episode],
+      })
+    },
+    [fid, episode, cap],
   )
 
   const current = data?.episodes?.findIndex((e) => e.fid === episode) ?? -1

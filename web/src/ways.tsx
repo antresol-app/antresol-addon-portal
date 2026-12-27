@@ -4,6 +4,7 @@
 import { useUser, type ItemDetail } from '@antresol/addon-sdk'
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 import { getMatch } from './api'
+import { StartOffer, type WayOffer } from './offer'
 import { TitleSheet } from './TitleSheet'
 
 export const KEEP_MS = 5 * 60_000
@@ -65,8 +66,9 @@ export function useAvailable(t: { kind: string; tmdbId: number }): boolean | nul
   return answer.fid > 0
 }
 
-/** The way's `run`: the title's sheet, which the app draws until it closes. */
-export function runWay(item: ItemDetail, close: () => void): ReactElement | undefined {
+/** The way's `run`: an offer is started as it is; else the title's sheet, which the app draws until it closes. */
+export function runWay(item: ItemDetail, close: () => void, offer?: WayOffer): ReactElement | undefined {
+  if (offer) return <StartOffer offer={offer} onDone={close} />
   const fid = last.get(titleKey(item.kind, item.tmdbId ?? 0))
   if (!fid) return undefined
   return <TitleSheet fid={fid} onClose={close} onPlay={close} />

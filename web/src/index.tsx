@@ -13,6 +13,10 @@ import { runWay, useAvailable } from './ways'
 // a strings key, checked here; the app resolves it
 const k = (key: Key): string => key
 
+// `offerWay`: the way of x/app whose offers (ways.offers) this entry starts
+// (core 0.8.107; an older app ignores it and never hands an offer)
+const way = { label: k('way'), icon: 'play' as const, watchWay: true as const, offerWay: 'watch', useAvailable, run: runWay }
+
 registerAddon(ID, {
   routes: [
     { path: 'library', title: k('library.title'), element: () => <Library /> },
@@ -22,6 +26,6 @@ registerAddon(ID, {
   ],
   manageTiles: [{ label: k('settings.title'), icon: 'antenna', tint: 'purple', group: 'downloads', to: 'settings', admin: true }],
   profileMenu: [{ label: k('menu'), icon: 'film', to: 'library', visible: (u) => !u.isKid && (u.isAdmin || !u.maxRating) }],
-  itemActions: [{ label: k('way'), icon: 'play', watchWay: true, useAvailable, run: runWay }],
+  itemActions: [way],
   strings,
 })

@@ -6,6 +6,7 @@ import '../index'
 import { Library } from '../pages/Library'
 import { Player } from '../pages/Player'
 import { Settings } from '../pages/Settings'
+import { parseRef, type WayOffer } from '../offer'
 import { player, registered, serve, signIn } from '../test/sdk'
 import { resetForTests, runWay, useAvailable } from '../ways'
 import { join } from '../usePages'
@@ -266,6 +267,76 @@ describe('the way «Провайдер»', () => {
     render(<Row tmdbId={0} />)
     expect(screen.getByText('not')).toBeTruthy()
     expect(api.calls).toHaveLength(0)
+  })
+})
+
+describe('an offer of the app', () => {
+  const caps = { videoCodecs: ['h264'], audioCodecs: ['aac'], containers: [], maxHeight: 2160 }
+  const offer = (ref: string): WayOffer => ({ way: 'watch', ref, caps, fail: vi.fn() })
+  const answer = { mode: 'stream', url: '/m', session: 's1', startSec: 65, durationMs: 0, audio: [], audioIndex: -1, subtitles: [], quality: null }
+  const movie = { type: 'movie', fid: 102, title: 'Дюна', position: { positionMs: 65000, durationMs: 100000 } }
+  const item = { id: 0, kind: 'movie', tmdbId: 42 } as any
+  const start = (o: WayOffer, close = vi.fn()) => {
+    page(runWay(item, close, o)!, '/title/movie/42', '/title/:kind/:id')
+    return close
+  }
+
+  it('the way declares which offers it starts', () => {
+    expect(registered.get('portal').itemActions[0].offerWay).toBe('watch')
+  })
+
+  it('reads the refs the hook hands out', () => {
+    expect(parseRef('f:102')).toEqual({ fid: 102, episode: 0, height: 0 })
+    expect(parseRef('e:7:9@720')).toEqual({ fid: 7, episode: 9, height: 720 })
+    expect(parseRef('s:7')).toBeNull()
+    expect(parseRef('f:1:2')).toBeNull()
+  })
+
+  it('opens the stream at the saved place, then the player takes it without a second play', async () => {
+    const server = serve({ 'GET title?fid=102': movie, 'POST play': answer })
+    const o = offer('f:102@1080')
+    const close = start(o)
+    await waitFor(() => expect(where).toBe('/addons/portal/play/102'))
+    expect(close).toHaveBeenCalled()
+    expect(state).toEqual({ startSec: 65, maxHeight: 1080 })
+    expect(server.made('POST play').map((c) => c.body)).toEqual([{ fid: 102, episode: 0, quality: '', startSec: 65, caps: { ...caps, maxHeight: 1080 } }])
+    expect(o.fail).not.toHaveBeenCalled()
+
+    cleanup()
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/addons/portal/play/102', state }]}>
+        <Routes>
+          <Route path="/addons/portal/play/:fid" element={<Player />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByTestId('player')
+    expect(player.props.stream.initialQuality).toBe('')
+    const file = player.props.parts[0]
+    await expect(player.props.start(file, { caps, quality: '', startSec: 65 })).resolves.toEqual(answer)
+    expect(server.made('POST play')).toHaveLength(1)
+    // a later play (another quality) asks, still within the row's height under «Авто»
+    await player.props.start(file, { caps, quality: '', startSec: 70, replaceSession: 's1' })
+    expect(server.made('POST play')[1]!.body).toMatchObject({ replaceSession: 's1', caps: { maxHeight: 1080 } })
+  })
+
+  it('an episode starts at its own place', async () => {
+    const server = serve({
+      'GET title?fid=7': { type: 'series', fid: 7, title: 'Сёгун', episodes: [{ fid: 9, number: 2, positionMs: 30000 }] },
+      'POST play': answer,
+    })
+    start(offer('e:7:9'))
+    await waitFor(() => expect(where).toBe('/addons/portal/play/7/9'))
+    expect(server.made('POST play')[0]!.body).toMatchObject({ fid: 7, episode: 9, startSec: 30 })
+  })
+
+  it('tells the app when the stream does not start, and stays', async () => {
+    serve({ 'GET title?fid=102': movie, 'POST play': [502, { error: 'нет' }] })
+    const o = offer('f:102')
+    const close = start(o)
+    await waitFor(() => expect(o.fail).toHaveBeenCalled())
+    expect(where).toBe('/title/movie/42')
+    expect(close).not.toHaveBeenCalled()
   })
 })
 
