@@ -9,7 +9,7 @@
   "author": "Antresol",
   "homepage": "https://github.com/antresol-app/antresol-addon-portal",
   "contract": 1,
-  "minCore": "0.8.106",
+  "minCore": "0.8.107",
   "platforms": {},
   "access": "adults",
   "permissions": ["metadata"],
