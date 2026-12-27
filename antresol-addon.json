@@ -5,12 +5,13 @@
     "ru": "Фильмы и сериалы из видеотеки IPTV-провайдера по ссылке, которую он выдаёт",
     "en": "Films and series from your IPTV provider's video library, by the link it gives you"
   },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "Antresol",
   "homepage": "https://github.com/antresol-app/antresol-addon-portal",
   "contract": 1,
-  "minCore": "0.8.100",
+  "minCore": "0.8.106",
   "platforms": {},
   "access": "adults",
-  "permissions": ["metadata"]
+  "permissions": ["metadata"],
+  "hooks": ["ways.offers"]
 }

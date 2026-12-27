@@ -16,10 +16,24 @@ type Audio struct {
 	Default    bool
 }
 
+// Variant is one picture of a master playlist. What the playlist does not say
+// is zero.
+type Variant struct {
+	Height int    // the quality it goes by (0: no RESOLUTION)
+	Codec  string // h264 | hevc | av1 | vp9 | vp8 | mpeg4 | vc1
+	// HDR: the picture is HDR, a Dolby Vision one by its base layer too. DV
+	// alone: Dolby Vision profile 5, which has no other layer to show.
+	HDR, DV bool
+	Range   string // VIDEO-RANGE as written ("": not said)
+	Kbps    int
+	URI     string // its media playlist, as written
+}
+
 // Master is what a master playlist offers.
 type Master struct {
-	Heights []int // the qualities, best first: 2160, 1440, 1080…
-	Audio   []Audio
+	Heights  []int // the qualities, best first: 2160, 1440, 1080…
+	Audio    []Audio
+	Variants []Variant // in the playlist's order
 }
 
 // Choice is what of a master playlist is kept.
@@ -82,12 +96,19 @@ const (
 func Inspect(b []byte) Master {
 	var m Master
 	group := ""
+	open := false // the URI line of the last variant is still to come
 	for _, l := range lines(b) {
 		switch {
 		case strings.HasPrefix(l, tagVariant):
-			if h := height(l); h > 0 && !slices.Contains(m.Heights, h) {
+			h := height(l)
+			if h > 0 && !slices.Contains(m.Heights, h) {
 				m.Heights = append(m.Heights, h)
 			}
+			m.Variants = append(m.Variants, variant(l, h))
+			open = true
+		case open && l != "" && !strings.HasPrefix(l, "#"):
+			m.Variants[len(m.Variants)-1].URI = strings.TrimSpace(l)
+			open = false
 		case strings.HasPrefix(l, tagMedia):
 			a := attrs(l)
 			if a["TYPE"] != "AUDIO" || (group != "" && a["GROUP-ID"] != group) {
@@ -100,6 +121,96 @@ func Inspect(b []byte) Master {
 	slices.Sort(m.Heights)
 	slices.Reverse(m.Heights)
 	return m
+}
+
+// codecName is the codec a name of CODECS stands for and, for Dolby Vision, its
+// profile ("": not a video codec known here).
+func codecName(name string) (codec, dvProfile string) {
+	tag, rest, _ := strings.Cut(strings.ToLower(strings.TrimSpace(name)), ".")
+	profile, _, _ := strings.Cut(rest, ".")
+	switch tag {
+	case "avc1", "avc3":
+		return "h264", ""
+	case "hvc1", "hev1":
+		return "hevc", ""
+	case "dvh1", "dvhe":
+		return "hevc", profile
+	case "dva1", "dvav":
+		return "h264", profile
+	case "av01":
+		return "av1", ""
+	case "dav1":
+		return "av1", profile
+	case "vp09":
+		return "vp9", ""
+	case "vp08":
+		return "vp8", ""
+	case "vc-1":
+		return "vc1", ""
+	case "mp4v":
+		if profile == "20" {
+			return "mpeg4", ""
+		}
+	}
+	return "", ""
+}
+
+// variant reads what a variant's tag says of its picture.
+func variant(tag string, height int) Variant {
+	a := attrs(tag)
+	v := Variant{Height: height, Range: strings.ToUpper(a["VIDEO-RANGE"])}
+	bits := a["AVERAGE-BANDWIDTH"]
+	if bits == "" {
+		bits = a["BANDWIDTH"]
+	}
+	if n, err := strconv.Atoi(bits); err == nil && n > 0 {
+		v.Kbps = n / 1000
+	}
+	profile := ""
+	for _, c := range strings.Split(a["CODECS"], ",") {
+		if codec, p := codecName(c); codec != "" {
+			v.Codec, profile = codec, p
+			break
+		}
+	}
+	// Dolby Vision over a base layer is named beside the codec
+	supplemental, _, _ := strings.Cut(a["SUPPLEMENTAL-CODECS"], "/")
+	if _, p := codecName(supplemental); p != "" {
+		profile = p
+	}
+	hdr := v.Range == "PQ" || v.Range == "HLG"
+	switch {
+	case profile == "05": // its VIDEO-RANGE is PQ, yet there is no HDR10 layer
+		v.DV = true
+	case profile != "":
+		// over an HDR layer; else the base may be SDR, which is not «DV alone»
+		v.DV, v.HDR = hdr, hdr
+	default:
+		v.HDR = hdr
+	}
+	return v
+}
+
+// Segments says whether a media playlist's segments are MPEG-TS; known false:
+// it does not tell.
+func Segments(b []byte) (ts, known bool) {
+	for _, l := range lines(b) {
+		switch {
+		case strings.HasPrefix(l, "#EXT-X-MAP:"): // fragmented MP4
+			return false, true
+		case l == "" || strings.HasPrefix(l, "#"):
+		default:
+			name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(l)), "?")
+			switch {
+			case strings.HasSuffix(name, ".ts"):
+				return true, true
+			case strings.HasSuffix(name, ".m4s"), strings.HasSuffix(name, ".mp4"):
+				return false, true
+			}
+			return false, false
+		}
+	}
+	return false, false
 }
 
 // setYes is tag with the attribute name set to YES.

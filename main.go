@@ -60,7 +60,9 @@ func serve(ctx context.Context, env addonkit.Env) error {
 	}
 	ready := &addonkit.Ready{}
 	ready.Set()
-	srv := &http.Server{Handler: handler(ready, a.Handler()), ReadHeaderTimeout: 10 * time.Second}
+	hooks := &addonkit.HookMux{}
+	hooks.Handle("ways.offers", a.Offers)
+	srv := &http.Server{Handler: handler(ready, a.Handler(), hooks), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), stopWithin)
@@ -77,9 +79,10 @@ func serve(ctx context.Context, env addonkit.Env) error {
 }
 
 // handler is what the addon serves on its socket.
-func handler(ready *addonkit.Ready, routes http.Handler) *http.ServeMux {
+func handler(ready *addonkit.Ready, routes, hooks http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", ready.Health)
 	mux.Handle("/api/", routes)
+	mux.Handle("POST /hooks/", hooks)
 	return mux
 }

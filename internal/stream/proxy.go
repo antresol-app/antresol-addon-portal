@@ -221,6 +221,16 @@ func (p *Proxy) Probe(ctx context.Context, raw string) (*Playlist, int, error) {
 	return &Playlist{Body: b, base: resp.Request.URL}, resp.StatusCode, nil
 }
 
+// Media reads the media playlist a playlist names by uri.
+func (p *Proxy) Media(ctx context.Context, of *Playlist, uri string) (*Playlist, error) {
+	abs, ok := resolveURI(of.base, uri)
+	if !ok {
+		return nil, ErrSource
+	}
+	pl, _, err := p.Probe(ctx, abs)
+	return pl, err
+}
+
 // Serve answers GET and HEAD <Base><sid>/<name> for profile uid.
 func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, uid, sid, name string) {
 	now := p.now()

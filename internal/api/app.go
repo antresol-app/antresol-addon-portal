@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -20,7 +21,8 @@ import (
 //	GET    /api/app/state             the ways' progress: none here
 //
 // A row's ref is opaque to the app: «f:<film>», «s:<season>» or
-// «e:<season>:<episode>».
+// «e:<season>:<episode>». The ref of an offer (offers.go) may end in
+// «@<height>»: no quality above it is played.
 
 const (
 	wayWatch      = "watch"
@@ -71,14 +73,24 @@ type appCall struct {
 type ref struct {
 	kind         byte // 'f', 's' or 'e'
 	fid, episode int64
+	height       int // the tallest picture to play (0: any)
 }
 
 func parseRef(s string) (ref, bool) {
+	s, cap, capped := strings.Cut(s, "@")
+	height := 0
+	if capped {
+		n, err := strconv.Atoi(cap)
+		if err != nil || n <= 0 || n > 4320 || strings.HasPrefix(s, "s:") {
+			return ref{}, false
+		}
+		height = n
+	}
 	p := strings.Split(s, ":")
 	if len(p) < 2 || len(p[0]) != 1 {
 		return ref{}, false
 	}
-	r := ref{kind: p[0][0]}
+	r := ref{kind: p[0][0], height: height}
 	var err1, err2 error
 	r.fid, err1 = strconv.ParseInt(p[1], 10, 64)
 	want := 2
@@ -95,6 +107,18 @@ func parseRef(s string) (ref, bool) {
 func filmRef(fid int64) string { return "f:" + strconv.FormatInt(fid, 10) }
 func episodeRef(fid, episode int64) string {
 	return "e:" + strconv.FormatInt(fid, 10) + ":" + strconv.FormatInt(episode, 10)
+}
+
+// encode is a film's or an episode's ref as the app carries it.
+func (r ref) encode() string {
+	s := filmRef(r.fid)
+	if r.kind == 'e' {
+		s = episodeRef(r.fid, r.episode)
+	}
+	if r.height > 0 {
+		s += "@" + strconv.Itoa(r.height)
+	}
+	return s
 }
 
 func (a *API) appInfo(c *call) {
@@ -216,14 +240,13 @@ func (a *API) appStep(c *call) {
 
 // quickRef is what «Смотреть» goes on with: the film's one version or the one
 // last watched; a series' named or next episode. Not ok: the person picks.
-func (a *API) quickRef(c *call, in appCall) (ref, bool, error) {
-	ctx := c.r.Context()
-	items, err := a.match(ctx, c.lib, in.Kind, in.TMDBID)
+func (a *API) quickRef(ctx context.Context, lib *portal.Client, uid string, in appCall) (ref, bool, error) {
+	items, err := a.match(ctx, lib, in.Kind, in.TMDBID)
 	if err != nil || len(items) == 0 {
 		return ref{}, false, err
 	}
-	library := c.lib.Link().HostPort()
-	last, seen := a.cfg.Store.Latest(c.uid, library, portal.Key(items[0].Title))
+	library := lib.Link().HostPort()
+	last, seen := a.cfg.Store.Latest(uid, library, portal.Key(items[0].Title))
 	if in.Kind == "movie" {
 		if seen && slices.ContainsFunc(items, func(it portal.Item) bool { return it.FID == last.FID }) {
 			return ref{kind: 'f', fid: last.FID}, true, nil
@@ -242,7 +265,7 @@ func (a *API) quickRef(c *call, in appCall) (ref, bool, error) {
 	if i < 0 {
 		return ref{}, false, nil
 	}
-	f, err := c.lib.Flick(ctx, items[i].FID, false)
+	f, err := lib.Flick(ctx, items[i].FID, false)
 	if err != nil {
 		return ref{}, false, err
 	}
@@ -261,7 +284,7 @@ func (a *API) quickRef(c *call, in appCall) (ref, bool, error) {
 		case at+1 < len(f.Episodes):
 			at++
 		case i+1 < len(items):
-			if f, err = c.lib.Flick(ctx, items[i+1].FID, false); err != nil || len(f.Episodes) == 0 {
+			if f, err = lib.Flick(ctx, items[i+1].FID, false); err != nil || len(f.Episodes) == 0 {
 				return ref{}, false, err
 			}
 			at = 0
@@ -283,7 +306,7 @@ func (a *API) appRun(c *call) {
 			return
 		}
 	case in.Quick:
-		quick, found, err := a.quickRef(c, in)
+		quick, found, err := a.quickRef(c.r.Context(), c.lib, c.uid, in)
 		if err != nil {
 			c.fail(err)
 			return
@@ -298,7 +321,7 @@ func (a *API) appRun(c *call) {
 		return
 	}
 	req := playRequest{FID: r.fid, Episode: r.episode, Quality: in.Quality, Refresh: in.Refresh}
-	req.Caps.MaxHeight = in.MaxHeight
+	req.Caps.MaxHeight = heightCap(in.MaxHeight, r.height)
 	if in.StartSec != nil {
 		req.StartSec = max(*in.StartSec, 0)
 	} else if e, ok := a.cfg.Store.Get(c.uid, c.lib.Link().HostPort(), r.fid, r.episode); ok && !e.Watched() {
@@ -309,15 +332,11 @@ func (a *API) appRun(c *call) {
 		c.fail(err)
 		return
 	}
-	again := filmRef(r.fid)
-	if r.kind == 'e' {
-		again = episodeRef(r.fid, r.episode)
-	}
 	c.json(map[string]any{"play": struct {
 		playAnswer
 		Progress map[string]any `json:"progress"`
 		Ref      string         `json:"ref"`
-	}{out, map[string]any{"path": "x/app/progress", "every": progressEvery}, again}})
+	}{out, map[string]any{"path": "x/app/progress", "every": progressEvery}, r.encode()}})
 }
 
 // appProgress: the position of a session's play. A session the addon no

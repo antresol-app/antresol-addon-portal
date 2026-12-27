@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antresol-app/antresol-addon-portal/internal/fakeportal"
 	"github.com/antresol-app/antresol-addon-portal/internal/portal"
@@ -49,20 +50,29 @@ type world struct {
 	fake  *fakeportal.Fake
 	srv   *httptest.Server
 	store *store.Store
+	dir   string // the store's
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldOver(t, func(h http.Handler) http.Handler { return h }, 0)
+}
+
+// newWorldOver is a world whose library is wrap of the fake's.
+func newWorldOver(t *testing.T, wrap func(http.Handler) http.Handler, offerWait time.Duration) *world {
+	t.Helper()
 	t.Setenv("ANTRESOL_ADDON_USER_KEY", "")
 	f := &fakeportal.Fake{}
-	srv := httptest.NewServer(f.Handler())
+	srv := httptest.NewServer(wrap(f.Handler()))
 	t.Cleanup(srv.Close)
-	s, err := store.Open(t.TempDir())
+	dir := t.TempDir()
+	s, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(Config{Store: s, Titles: known, Locale: "ru"})
-	return &world{t: t, api: a, h: a.Handler(), fake: f, srv: srv, store: s}
+	a := New(Config{Store: s, Titles: known, Locale: "ru", OfferWait: offerWait})
+	t.Cleanup(a.WaitOffers) // before the library goes
+	return &world{t: t, api: a, h: a.Handler(), fake: f, srv: srv, store: s, dir: dir}
 }
 
 func (w *world) linked() *world {

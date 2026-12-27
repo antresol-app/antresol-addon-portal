@@ -40,6 +40,9 @@ type Config struct {
 	Store  *store.Store
 	Titles Titles
 	Locale string
+	// OfferWait is how long ways.offers waits for its lookup (0: 1.2 s, inside
+	// the server's 1.5 s).
+	OfferWait time.Duration
 }
 
 // API serves the routes.
@@ -48,14 +51,19 @@ type API struct {
 	proxy  *stream.Proxy
 	client atomic.Pointer[portal.Client] // nil: no link
 
-	mu      sync.Mutex // guards the link's changes, matches and plays
+	mu      sync.Mutex // guards the link's changes, matches, plays and offers
 	matches map[string]match
 	plays   map[string]played
+	offers  map[offerKey]*offerLook
+
+	offerSlots chan struct{} // the offers' lookups going on
+	looking    sync.WaitGroup
 }
 
 // New is the API on what the store holds.
 func New(cfg Config) *API {
-	a := &API{cfg: cfg, matches: map[string]match{}, plays: map[string]played{}}
+	a := &API{cfg: cfg, matches: map[string]match{}, plays: map[string]played{},
+		offers: map[offerKey]*offerLook{}, offerSlots: make(chan struct{}, lookupsAtOnce)}
 	a.proxy = stream.New(stream.Options{Base: mediaBase, Allow: a.hostPort, Secret: a.key})
 	if raw := cfg.Store.Link(); raw != "" {
 		if l, err := portal.ParseLink(raw); err == nil {
@@ -100,6 +108,7 @@ func (a *API) setLink(l portal.Link) error {
 	a.proxy.CloseAll()
 	clear(a.matches)
 	clear(a.plays)
+	clear(a.offers)
 	return nil
 }
 
@@ -121,19 +130,29 @@ func (a *API) lang(u *addonkit.User) string {
 	return a.cfg.Locale
 }
 
+// allowed: the addon is for adults, and for profiles with no age limit (an
+// admin's aside).
+func allowed(u *addonkit.User) bool {
+	return u != nil && !u.IsKid && (u.IsAdmin || u.MaxRating == "")
+}
+
+// uidOf is what a profile's places are kept under.
+func uidOf(u *addonkit.User) string {
+	if u.UID != "" {
+		return u.UID
+	}
+	return "id:" + strconv.FormatInt(u.ID, 10)
+}
+
 // route runs fn for an allowed profile.
 func (a *API) route(fn func(*call)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := addonkit.UserFrom(r)
-		if !ok || u.IsKid || (!u.IsAdmin && u.MaxRating != "") {
+		if !ok || !allowed(u) {
 			addonkit.WriteError(w, http.StatusForbidden, tr(a.lang(u), "Недоступно для этого профиля"))
 			return
 		}
-		uid := u.UID
-		if uid == "" {
-			uid = "id:" + strconv.FormatInt(u.ID, 10)
-		}
-		fn(&call{w: w, r: r, user: u, uid: uid, lang: a.lang(u), lib: a.client.Load()})
+		fn(&call{w: w, r: r, user: u, uid: uidOf(u), lang: a.lang(u), lib: a.client.Load()})
 	}
 }
 

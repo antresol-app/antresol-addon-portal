@@ -1,5 +1,5 @@
-- Films in HEVC (most of the 4K and HDR ones) that failed with «Couldn’t play» in Chrome now play. The library labels their video in a way browsers skip; the addon corrects the label as it passes the stream on.
+- Play can start a film or an episode from your provider by itself: before you press it, the addon tells the server which qualities, HDR and sound your provider has, without starting a stream. A lower quality picked this way stays at that quality or below. Needs Antresol 0.8.106.
 
 ---
 
-- Фильмы в HEVC (большинство 4K и HDR), которые в Chrome отвечали «Не удалось воспроизвести», теперь играют. Провайдер помечает их видео так, что браузер его не видит; расширение исправляет метку на лету.
+- «Смотреть» может само запустить фильм или серию у вашего провайдера: ещё до нажатия расширение сообщает серверу, какие там качества, HDR и звук, не открывая просмотр. Выбранное так качество пониже выше него не поднимается. Нужна Antresol 0.8.106.

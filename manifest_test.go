@@ -21,7 +21,7 @@ func TestManifest(t *testing.T) {
 		MinCore     string            `json:"minCore"`
 		Access      string            `json:"access"`
 		Permissions []string          `json:"permissions"`
-		Hooks       json.RawMessage   `json:"hooks"`
+		Hooks       []string          `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
@@ -39,7 +39,8 @@ func TestManifest(t *testing.T) {
 	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(m.MinCore) {
 		t.Errorf("minCore = %q, want X.Y.Z", m.MinCore)
 	}
-	if m.Hooks != nil {
-		t.Errorf("hooks = %s, want none", m.Hooks)
+	// exactly those main registers
+	if want := []string{"ways.offers"}; !slices.Equal(m.Hooks, want) {
+		t.Errorf("hooks = %q, want %q", m.Hooks, want)
 	}
 }
