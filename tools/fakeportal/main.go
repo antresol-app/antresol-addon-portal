@@ -27,5 +27,5 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(fakeportal.Link("http://" + ln.Addr().String()))
-	log.Fatal(http.Serve(ln, (&fakeportal.Fake{Media: *media}).Handler()))
+	log.Fatal(http.Serve(ln, (&fakeportal.Fake{Media: *media, Parts: true}).Handler()))
 }

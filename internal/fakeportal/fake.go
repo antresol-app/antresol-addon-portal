@@ -11,9 +11,11 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Key is the subscriber key it takes.
@@ -28,6 +30,11 @@ type Fake struct {
 	PerPage int
 	// New adds a section of new entries, films and series together.
 	New bool
+	// Parts adds comedies marked «multistream» that name no season and hold
+	// one episode: two films and a series just begun.
+	Parts bool
+	// Slow is how long the request for one title takes, in nanoseconds.
+	Slow atomic.Int64
 	// Calls counts the requests of the API.
 	Calls atomic.Int32
 }
@@ -75,8 +82,23 @@ func series() []title {
 	}
 }
 
-func find(fid int) (title, bool) {
-	for _, t := range append(films(), series()...) {
+// parts have no length in the list, as the real one's seasons.
+func (f *Fake) parts() []title {
+	if !f.Parts {
+		return nil
+	}
+	return []title{
+		{fid: 401, name: "Клад за рифом", year: 2008, episodes: 1, genre: "comedy"},
+		{fid: 402, name: "Барон из подвала", year: 1979, episodes: 1, genre: "comedy"},
+		{fid: 403, name: "Вечер на крыше", year: 2020, episodes: 1, genre: "comedy"},
+	}
+}
+
+// all is every title, the films first.
+func (f *Fake) all() []title { return slices.Concat(films(), f.parts(), series()) }
+
+func (f *Fake) find(fid int) (title, bool) {
+	for _, t := range f.all() {
 		if t.fid == fid {
 			return t, true
 		}
@@ -89,10 +111,13 @@ func (f *Fake) item(base string, t title) obj {
 	if t.episodes > 0 {
 		kind = "multistream"
 	}
-	o := obj{"type": kind, "title": t.name, "fid": t.fid, "year": t.year, "duration": t.duration, "agelimit": 12,
+	o := obj{"type": kind, "title": t.name, "fid": t.fid, "year": t.year, "agelimit": 12,
 		"img": base + "/posters/h/" + strconv.Itoa(t.fid) + ".jpg", "imglr": base + "/posters/l/" + strconv.Itoa(t.fid) + ".jpg",
 		"fhd": true, "4k": t.uhd, "hdr": t.hdr, "request": obj{"cmd": "flick", "fid": t.fid},
 		"description": "Выдуманное описание выдуманного названия: герои долго идут к морю и находят там то, чего не искали."}
+	if t.duration > 0 {
+		o["duration"] = t.duration
+	}
 	if t.imdb > 0 {
 		o["rating_imdb"] = t.imdb
 		// the real one writes the ratings as the description's first line
@@ -149,7 +174,7 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 	// as the real one: a filter is its own request over the whole library,
 	// and inside a section it is not read
 	if body["cmd"] == nil && body["filter"] == "on" {
-		send(list(f, base, byGenre(byYears(append(films(), series()...), body["years"]), body["genre"]), body))
+		send(list(f, base, byGenre(byYears(f.all(), body["years"]), body["genre"]), body))
 		return
 	}
 	switch body["cmd"] {
@@ -173,7 +198,7 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 			obj{"type": "enum", "title": "Жанр", "items": choices},
 		}}})
 	case "flicks":
-		all := films()
+		all := append(films(), f.parts()...)
 		switch int(fid) {
 		case 2:
 			all = series()
@@ -184,15 +209,16 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 	case "search":
 		q, _ := body["query"].(string)
 		var found []title
-		for _, t := range append(films(), series()...) {
+		for _, t := range f.all() {
 			if q != "" && strings.Contains(strings.ToLower(t.name), strings.ToLower(q)) {
 				found = append(found, t)
 			}
 		}
 		send(list(f, base, found, body))
 	case "flick":
+		time.Sleep(time.Duration(f.Slow.Load()))
 		if fid >= 30000 { // an episode, asked by its own id
-			t, ok := find(int(fid) / 100)
+			t, ok := f.find(int(fid) / 100)
 			if !ok {
 				send(obj{"type": "error"})
 				return
@@ -200,7 +226,7 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) {
 			send(obj{"type": "stream", "title": "Серия", "fid": fid, "url": streamURL(base, t.fid, int(fid)%100)})
 			return
 		}
-		t, ok := find(int(fid))
+		t, ok := f.find(int(fid))
 		if !ok {
 			send(obj{"type": "error"})
 			return

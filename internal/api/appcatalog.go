@@ -13,7 +13,8 @@ package api
 // names; the sorts are the sections that hold the kind (a new films' section,
 // say). A filter works over the whole library only, so with a genre chosen no
 // sort works (genreSorts is left out, a sort sent all the same is ignored) and
-// the kind is picked out here, page after page.
+// the kind is picked out here, page after page. A film marked as a season
+// (onepart.go) is told apart there too, in a genre's list only.
 
 import (
 	"context"
@@ -38,7 +39,10 @@ const (
 	// the page is short and the cursor goes on.
 	catalogRequests = 5
 	catalogBudget   = 20 * time.Second
-	maxSections     = 12
+	// catalogSoon is when a genre's list answers with what it has, rather than
+	// wait for more verdicts.
+	catalogSoon = 4 * time.Second
+	maxSections = 12
 	// maxSeen is how many series a cursor remembers as already shown.
 	maxSeen   = 300
 	maxCursor = 4 << 10
@@ -364,8 +368,10 @@ func (a *API) appCatalogItems(c *call) {
 		order = "" // no sort works with a genre
 	}
 	bad := func() { c.error(http.StatusBadRequest, "Неверный запрос") }
-	ctx, cancel := context.WithTimeout(c.r.Context(), catalogBudget)
+	ctx, cancel := context.WithTimeout(c.r.Context(), a.budget)
 	defer cancel()
+	soon, stop := context.WithTimeout(ctx, a.soon)
+	defer stop()
 	root, err := c.lib.Root(ctx)
 	if err != nil {
 		c.fail(err)
@@ -420,9 +426,9 @@ func (a *API) appCatalogItems(c *call) {
 			bad()
 			return
 		}
-		req = section.Request
+		req, soon = section.Request, nil
 	}
-	items, more, err := a.walk(ctx, c.lib, req, kind, &at)
+	items, more, err := a.walk(ctx, soon, c.lib, req, kind, &at)
 	if err != nil {
 		c.fail(err)
 		return
@@ -442,7 +448,13 @@ func (a *API) appCatalogItems(c *call) {
 // walk collects the titles of the kind from at on, leaving at where it
 // stopped; false: the library has no more. It fails only with nothing to show
 // and nothing passed.
-func (a *API) walk(ctx context.Context, lib *portal.Client, req portal.Request, kind string, at *walkPlace) ([]catalogItem, bool, error) {
+//
+// soon, set for a genre's list, has films marked as seasons judged: once there
+// is something to show, the page ends before an entry whose verdict is not
+// there when soon ends, and the next call takes it up. With nothing to show the
+// verdict is waited for until ctx ends; then a series' list shows the entry, as
+// its type says, and a films' list leaves it to the next call.
+func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Request, kind string, at *walkPlace) ([]catalogItem, bool, error) {
 	out := []catalogItem{}
 	seen := map[uint32]bool{}
 	for i := 0; i+4 <= len(at.Seen); i += 4 {
@@ -451,6 +463,7 @@ func (a *API) walk(ctx context.Context, lib *portal.Client, req portal.Request, 
 	// this answer's series: their place and the earliest season met
 	shown := map[uint32]int{}
 	first := map[uint32]int{}
+	judged := false
 	for asked := 0; asked < catalogRequests; asked++ {
 		l, err := lib.CatalogPage(ctx, req.Page(at.Page))
 		if err != nil {
@@ -461,6 +474,22 @@ func (a *API) walk(ctx context.Context, lib *portal.Client, req portal.Request, 
 		}
 		for ; at.At < len(l.Items); at.At++ {
 			it := l.Items[at.At]
+			if soon != nil && it.Seasonless() {
+				judged = true
+				a.checkNext(ctx, lib, l.Items[at.At:])
+				k, wait := a.check(ctx, lib, it), ctx
+				if len(out) > 0 {
+					wait = soon
+				}
+				switch {
+				case !k.wait(wait):
+					if len(out) > 0 || kind == "movie" {
+						return out, true, nil
+					}
+				case k.film:
+					it = it.AsFilm()
+				}
+			}
 			if !ofKind(it, kind) {
 				continue
 			}
@@ -493,11 +522,24 @@ func (a *API) walk(ctx context.Context, lib *portal.Client, req portal.Request, 
 			return out, false, nil
 		}
 		at.Page, at.At = l.Next, 0
-		if len(out) >= catalogPage {
+		if len(out) >= catalogPage || (judged && len(out) > 0 && soon.Err() != nil) {
 			break
 		}
 	}
 	return out, true, nil
+}
+
+// checkNext starts the verdicts on the first entries ahead that need one.
+func (a *API) checkNext(ctx context.Context, lib *portal.Client, items []portal.Item) {
+	n := 0
+	for _, it := range items {
+		if it.Seasonless() {
+			a.check(ctx, lib, it)
+			if n++; n == checkAhead {
+				return
+			}
+		}
+	}
 }
 
 // --- open ---
@@ -559,8 +601,12 @@ func (a *API) titleOf(ctx context.Context, key openKey) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if f.Multi() != (key.kind == "series") {
+	ok, sure := a.opensAs(ctx, key.lib, key.kind, f)
+	if !ok {
 		return 0, errNotFound
+	}
+	if !sure {
+		return 0, ctx.Err() // as below: nothing to keep
 	}
 	id, known, err := a.tmdbOf(ctx, key.lib, key.kind, f.Item)
 	if err != nil {

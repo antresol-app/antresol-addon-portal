@@ -340,7 +340,11 @@ func (a *API) title(c *call) {
 	library := c.lib.Link().HostPort()
 	var seasons []season
 	last, watchedBefore := a.cfg.Store.Latest(c.uid, library, portal.Key(f.Title))
-	if f.Multi() {
+	film := !f.Multi()
+	if f.OnePart() {
+		film, _ = a.isFilm(ctx, c.lib, f.Item)
+	}
+	if !film {
 		seasons = a.seasonsOf(ctx, c.lib, f)
 		if c.r.URL.Query().Get("follow") == "1" {
 			if watchedBefore {
@@ -359,7 +363,7 @@ func (a *API) title(c *call) {
 	out := titleOut{Type: "movie", FID: f.FID, Title: portal.ParseTitle(f.Title).Name, Year: f.Year, Duration: f.Duration,
 		Age: f.Age, IMDb: f.RatingIMDb, Description: description(f.Description),
 		Poster: a.picture(f.Img, f.Thumb), Badges: badges(f.Item)}
-	if !f.Multi() {
+	if film {
 		if e, ok := a.cfg.Store.Get(c.uid, library, f.FID, 0); ok && !e.Watched() {
 			out.Position = &position{e.PositionMs, e.DurationMs}
 		}

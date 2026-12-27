@@ -17,6 +17,33 @@ import (
 // season, whose year says nothing about the first one's.
 const maxNamesakes = 4
 
+// named are the ids of those found that are called key and whose year fits.
+func named(found []portal.Candidate, key string, fits func(year int) bool) []int {
+	var ids []int
+	for _, x := range found {
+		if x.ID > 0 && x.Year > 0 && fits(x.Year) && !slices.Contains(ids, x.ID) &&
+			slices.ContainsFunc(x.Titles, func(t string) bool { return portal.Key(t) == key }) {
+			ids = append(ids, x.ID)
+		}
+	}
+	return ids
+}
+
+// dated are the ids of the titles of the kind that are called as the entry and
+// came out in one of the years; false: not all of them were read.
+func (a *API) dated(ctx context.Context, kind string, it portal.Item, years ...int) ([]int, bool, error) {
+	var found []portal.Candidate
+	complete := true
+	for _, y := range years {
+		some, all, err := a.cfg.Titles.Search(ctx, kind, portal.ParseTitle(it.Title).Name, y)
+		if err != nil {
+			return nil, false, err
+		}
+		found, complete = append(found, some...), complete && all
+	}
+	return named(found, portal.Key(it.Title), func(year int) bool { return slices.Contains(years, year) }), complete, nil
+}
+
 // tmdbOf is the TMDB id of an entry, 0 when unsure; not known: the metadata did
 // not answer. An error is the library's.
 func (a *API) tmdbOf(ctx context.Context, lib *portal.Client, kind string, it portal.Item) (int, bool, error) {
@@ -24,41 +51,27 @@ func (a *API) tmdbOf(ctx context.Context, lib *portal.Client, kind string, it po
 	if key == "" || it.Year == 0 {
 		return 0, true, nil
 	}
-	named := func(found []portal.Candidate, fits func(year int) bool) []int {
-		var ids []int
-		for _, x := range found {
-			if x.ID > 0 && x.Year > 0 && fits(x.Year) && !slices.Contains(ids, x.ID) &&
-				slices.ContainsFunc(x.Titles, func(t string) bool { return portal.Key(t) == key }) {
-				ids = append(ids, x.ID)
-			}
-		}
-		return ids
-	}
 	var ids []int
 	if kind == "series" && portal.SeasonNumber(it) > 1 {
 		found, all, err := a.cfg.Titles.Search(ctx, kind, name, 0)
 		if err != nil {
 			return 0, false, nil
 		}
-		ids = named(found, func(year int) bool { return year <= it.Year+1 })
+		ids = named(found, key, func(year int) bool { return year <= it.Year+1 })
 		if !all || len(ids) > maxNamesakes {
 			return 0, true, nil
 		}
 	} else {
 		// the entry's own year first: a title of it beats one a year off
 		for _, years := range [][]int{{it.Year}, {it.Year - 1, it.Year + 1}} {
-			var found []portal.Candidate
-			for _, y := range years {
-				some, all, err := a.cfg.Titles.Search(ctx, kind, name, y)
-				if err != nil {
-					return 0, false, nil
-				}
-				if !all {
-					return 0, true, nil
-				}
-				found = append(found, some...)
+			found, all, err := a.dated(ctx, kind, it, years...)
+			if err != nil {
+				return 0, false, nil
 			}
-			if ids = named(found, func(year int) bool { return slices.Contains(years, year) }); len(ids) > 0 {
+			if !all {
+				return 0, true, nil
+			}
+			if ids = found; len(ids) > 0 {
 				break
 			}
 		}

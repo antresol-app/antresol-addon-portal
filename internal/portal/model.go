@@ -44,6 +44,20 @@ type Item struct {
 // Multi reports a season: a list of episodes.
 func (i Item) Multi() bool { return i.Type == typeMulti }
 
+// Seasonless reports a season that names no number in its title: it may be a
+// film that the library marks as one.
+func (i Item) Seasonless() bool { return i.Multi() && ParseTitle(i.Title).Season == 0 }
+
+// AsFilm is the entry marked as a film.
+func (i Item) AsFilm() Item {
+	i.Type = typeStream
+	return i
+}
+
+// OnePart reports a flick that may be a film though marked as a season: no
+// season number and one episode.
+func (f Flick) OnePart() bool { return f.Seasonless() && len(f.Episodes) == 1 }
+
 // Title is what a flick request answers: a film, or a season with its
 // episodes.
 type Flick struct {

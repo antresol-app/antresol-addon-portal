@@ -67,6 +67,12 @@ type API struct {
 	opened   map[openKey]opened
 	sections sectionShares
 	genres   map[string]genreNames
+	// the films marked as seasons (onepart.go, under mu)
+	checks     map[checkKey]*check
+	checkSlots chan struct{}
+	// a genre's list answers after soon with what it has, and takes at most
+	// budget
+	soon, budget time.Duration
 
 	openSlots  chan struct{} // the entries being looked up in the metadata
 	offerSlots chan struct{} // the offers' lookups going on
@@ -77,7 +83,9 @@ type API struct {
 func New(cfg Config) *API {
 	a := &API{cfg: cfg, matches: map[string]match{}, plays: map[string]played{},
 		offers: map[offerKey]*offerLook{}, offerSlots: make(chan struct{}, lookupsAtOnce),
-		opened: map[openKey]opened{}, genres: map[string]genreNames{}, openSlots: make(chan struct{}, opensAtOnce)}
+		opened: map[openKey]opened{}, genres: map[string]genreNames{}, openSlots: make(chan struct{}, opensAtOnce),
+		checks: map[checkKey]*check{}, checkSlots: make(chan struct{}, checksAtOnce),
+		soon: catalogSoon, budget: catalogBudget}
 	a.proxy = stream.New(stream.Options{Base: mediaBase, Allow: a.hostPort, Secret: a.key})
 	if raw := cfg.Store.Link(); raw != "" {
 		if l, err := portal.ParseLink(raw); err == nil {
@@ -124,6 +132,7 @@ func (a *API) setLink(l portal.Link) error {
 	clear(a.plays)
 	clear(a.offers)
 	clear(a.opened)
+	clear(a.checks)
 	a.sections = sectionShares{}
 	return nil
 }

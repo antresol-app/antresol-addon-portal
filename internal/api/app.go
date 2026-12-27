@@ -197,11 +197,11 @@ func (a *API) entryStep(c *call, kind string, fid int64) bool {
 		c.fail(err)
 		return true
 	}
-	if f.Multi() != (kind == "series") {
+	if ok, _ := a.opensAs(ctx, c.lib, kind, f); !ok {
 		c.fail(errNotFound)
 		return true
 	}
-	if f.Multi() {
+	if kind == "series" {
 		seasons := a.seasonsOf(ctx, c.lib, f)
 		if len(seasons) < 2 {
 			return false
@@ -216,7 +216,9 @@ func (a *API) entryStep(c *call, kind string, fid int64) bool {
 		c.fail(err)
 		return true
 	}
-	items := portal.Match(l.Items, portal.Want{Kind: kind, Titles: []string{f.Title}, Year: f.Year})
+	want := portal.Want{Kind: kind, Titles: []string{f.Title}, Year: f.Year}
+	found, _ := a.films(ctx, c.lib, l.Items, want)
+	items := portal.Match(found, want)
 	if !slices.ContainsFunc(items, func(it portal.Item) bool { return it.FID == fid }) {
 		items = []portal.Item{f.Item}
 	}

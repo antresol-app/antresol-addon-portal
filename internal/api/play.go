@@ -75,6 +75,10 @@ func playable(ctx context.Context, lib *portal.Client, fid, episode int64, fresh
 		}
 		return f, f.Item, nil
 	}
+	// a film marked as a season plays its one part
+	if episode == 0 && f.OnePart() {
+		return f, f.Episodes[0], nil
+	}
 	i := slices.IndexFunc(f.Episodes, func(e portal.Item) bool { return e.FID == episode })
 	if i < 0 {
 		return f, portal.Item{}, errNotFound
@@ -221,7 +225,7 @@ func (a *API) save(c *call, fid, episode, positionMs, durationMs int64) error {
 			return err
 		}
 		e.Title = portal.Key(f.Title)
-		if f.Multi() {
+		if f.Multi() && !(episode == 0 && f.OnePart()) {
 			i := slices.IndexFunc(f.Episodes, func(x portal.Item) bool { return x.FID == episode })
 			if i < 0 {
 				return errNotFound

@@ -57,7 +57,14 @@ func (a *API) lookUp(ctx context.Context, lib *portal.Client, kind string, tmdbI
 			if err != nil {
 				return nil, false, err
 			}
-			if found = portal.Match(l.Items, want); len(found) > 0 {
+			items, sure := l.Items, true
+			if kind == "movie" {
+				items, sure = a.films(ctx, lib, items, want)
+			}
+			if !sure {
+				ttl = missTTL // a film marked as a season may be missing
+			}
+			if found = portal.Match(items, want); len(found) > 0 {
 				break
 			}
 		}
