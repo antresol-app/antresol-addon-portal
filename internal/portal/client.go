@@ -18,7 +18,7 @@ const UserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, li
 // in time and size, and answers kept for a while (it is a person's
 // subscription).
 const (
-	atOnce    = 3
+	atOnce    = 6
 	timeout   = 15 * time.Second
 	maxAnswer = 8 << 20
 	maxCached = 400

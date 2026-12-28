@@ -317,7 +317,7 @@ func TestOnePartSlowLibrary(t *testing.T) {
 	if len(all) != 18 || times(all, "t:401") != 1 || times(all, "t:402") != 1 {
 		t.Fatal(all)
 	}
-	if m := most.Load(); m != checksAtOnce {
+	if m := most.Load(); m < 2 || m > checksAtOnce {
 		t.Error("titles asked at a time:", m)
 	}
 

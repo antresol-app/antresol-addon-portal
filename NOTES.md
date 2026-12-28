@@ -1,7 +1,5 @@
-- A genre under Series fills faster: more titles are told apart at once, the next page is read ahead, and what was found is remembered after a restart.
-- Single episodes of TV shows ("season 1, issue 99") are no longer listed as films in the apps.
+- The first visit to a genre under Series no longer fills card by card: once the app has asked for the genres, their titles are told apart ahead, in the background, and more of them at once.
 
 ---
 
-- Жанр в «Сериалах» заполняется быстрее: расширение распознаёт больше записей сразу, заранее читает следующую страницу и помнит найденное после перезапуска.
-- Отдельные выпуски передач («сезон 1, выпуск 99») больше не показываются в приложениях среди фильмов.
+- Первый вход в жанр в «Сериалах» больше не заполняется по одной карточке: как только приложение запросило список жанров, расширение распознаёт их записи заранее, в фоне, и по нескольку сразу.

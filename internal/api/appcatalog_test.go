@@ -296,7 +296,7 @@ func TestCatalogEmptyPagesGoOn(t *testing.T) {
 		before := w.fake.Calls.Load()
 		p := w.items("series", drama, "", cursor)
 		calls++
-		if n := w.fake.Calls.Load() - before; n > catalogRequests {
+		if n := w.fake.Calls.Load() - before; n > catalogRequests+1 { // and the page read ahead
 			t.Fatal("requests in one call:", n)
 		}
 		if calls == 1 && (len(p.Items) != 0 || p.Cursor == "") {

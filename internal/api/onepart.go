@@ -21,15 +21,16 @@ import (
 
 const (
 	verdictTTL = 24 * time.Hour
-	// checksAtOnce leaves one of the library's three requests to the person.
-	checksAtOnce = 2
+	// checksAtOnce leaves two of the library's six requests to the person.
+	checksAtOnce = 4
 	// searchesAtOnce is how many entries the metadata is asked about at a time.
 	searchesAtOnce = 6
 	// checkAhead is how many entries of a list are judged before their turn: a
 	// page of the library.
 	checkAhead = 30
-	// How long a verdict outlives a restart. A film stays one; an entry of one
-	// episode may only have begun, or the metadata may learn of the film.
+	// How long a verdict outlives a restart. A film stays one, and so does what
+	// has several episodes; an entry of one may only have begun, or the
+	// metadata may learn of the film.
 	filmKept, seriesKept = 30 * 24 * time.Hour, 3 * 24 * time.Hour
 )
 
@@ -93,7 +94,8 @@ func (a *API) check(ctx context.Context, lib *portal.Client, it portal.Item) *ch
 		defer a.looking.Done()
 		ctx, cancel := context.WithTimeout(ctx, lookupBudget)
 		defer cancel()
-		k.film, k.known = a.judge(ctx, lib, it)
+		var several bool
+		k.film, several, k.known = a.judge(ctx, lib, it)
 		ttl := verdictTTL
 		if !k.known {
 			ttl = missTTL
@@ -102,7 +104,7 @@ func (a *API) check(ctx context.Context, lib *portal.Client, it portal.Item) *ch
 		close(k.done)
 		if k.known {
 			kept := seriesKept
-			if k.film {
+			if k.film || several {
 				kept = filmKept
 			}
 			a.cfg.Store.SetVerdict(entry, k.film, kept)
@@ -138,16 +140,16 @@ func (a *API) searched(ctx context.Context, kind string, it portal.Item, years .
 	return ids, all, err
 }
 
-func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (film, known bool) {
+func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (film, several, known bool) {
 	if portal.Key(it.Title) == "" || it.Year == 0 {
-		return false, true
+		return false, false, true
 	}
 	// how far the nearest film is: its own year, or one off
 	off := -1
 	for i, years := range [][]int{{it.Year}, {it.Year - 1, it.Year + 1}} {
 		ids, _, err := a.searched(ctx, "movie", it, years...)
 		if err != nil {
-			return false, false
+			return false, false, false
 		}
 		if len(ids) > 0 {
 			off = i
@@ -155,27 +157,27 @@ func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (fi
 		}
 	}
 	if off < 0 {
-		return false, true
+		return false, false, true
 	}
 	var f portal.Flick
 	var err error
 	if !slot(ctx, a.checkSlots, func() { f, err = lib.Flick(ctx, it.FID, false) }) || err != nil {
-		return false, false
+		return false, false, false
 	}
 	if !f.OnePart() {
-		return false, true
+		return false, true, true
 	}
 	// only a series of the entry's own year matches better than a film a year off
 	if off > 0 {
 		ids, all, err := a.searched(ctx, "series", it, it.Year)
 		if err != nil {
-			return false, false
+			return false, false, false
 		}
 		if len(ids) > 0 || !all {
-			return false, true
+			return false, false, true
 		}
 	}
-	return true, true
+	return true, false, true
 }
 
 // isFilm waits for the verdict on a seasonless entry.
