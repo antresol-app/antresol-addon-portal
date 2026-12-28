@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"io"
+	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -25,5 +29,78 @@ func TestGenresAreJudgedAhead(t *testing.T) {
 	w.api.warming.Wait()
 	if n := w.fake.Calls.Load() - calls; n != 0 {
 		t.Error("the genres were judged twice, calls:", n)
+	}
+}
+
+// One genre the library does not answer for does not end the round, and what
+// was missed is counted.
+func TestAheadGoesOnPastAFailure(t *testing.T) {
+	var fails atomic.Int32
+	w, m := partsWorld(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			if fails.Load() > 0 && fails.Add(-1) >= 0 {
+				rw.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+	})
+	w.api.warmPages, w.api.warmSoon = 2, 0
+	lib := w.api.client.Load()
+	if _, err := lib.Root(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fails.Store(2) // the first genre's page, and the same asked again
+	if !w.api.warmRound(t.Context(), lib) {
+		t.Error("a round with a failure says nothing was missed")
+	}
+	w.api.WaitOffers()
+	if m.asked.Load() == 0 {
+		t.Error("the round stopped at the first failure")
+	}
+}
+
+// An entry the library refuses to tell of is not asked about at every visit.
+func TestARefusedEntryIsRemembered(t *testing.T) {
+	var asked atomic.Int32
+	w, _ := partsWorld(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			if bytes.Contains(raw, []byte(`"flick"`)) {
+				asked.Add(1)
+				rw.WriteHeader(http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+	})
+	comedy := w.genre("Комедии")
+	want := w.every("series", comedy, true)
+	if !slices.Contains(want, "t:401") || asked.Load() == 0 {
+		t.Fatal(want, asked.Load())
+	}
+	w.api.mu.Lock()
+	clear(w.api.checks) // a restart
+	w.api.mu.Unlock()
+	n := asked.Load()
+	w.every("series", comedy, true)
+	if asked.Load() != n {
+		t.Error("asked again:", asked.Load()-n)
+	}
+}
+
+func TestANewLinkEndsTheRounds(t *testing.T) {
+	w, _ := partsWorld(t, nil)
+	w.api.warmPages = 1
+	w.genre("Комедии")
+	w.api.warming.Wait()
+	w.linked()
+	w.api.mu.Lock()
+	defer w.api.mu.Unlock()
+	if w.api.warmStop != nil {
+		t.Error("the old link's rounds go on")
 	}
 }

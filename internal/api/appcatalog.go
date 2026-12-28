@@ -126,7 +126,7 @@ func (a *API) appCatalog(c *call) {
 		}
 	}
 	if g := a.genreGroup(ctx, root); g >= 0 {
-		a.warm(ctx, c.lib, root.Filters[g].Options)
+		a.warm(c.lib)
 		for _, o := range root.Filters[g].Options {
 			id := genreID(o.Request)
 			if !slices.ContainsFunc(out.Genres, func(x choice) bool { return x.ID == id }) {

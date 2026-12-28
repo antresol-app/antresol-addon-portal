@@ -1,5 +1,5 @@
-- The first visit to a genre under Series no longer fills card by card: once the app has asked for the genres, their titles are told apart ahead, in the background, and more of them at once.
+- Telling the genres' titles apart ahead no longer stops when the library fails to answer once: it goes on with the other genres, comes back to what was missed, and goes on after a restart. The log says how far it got.
 
 ---
 
-- Первый вход в жанр в «Сериалах» больше не заполняется по одной карточке: как только приложение запросило список жанров, расширение распознаёт их записи заранее, в фоне, и по нескольку сразу.
+- Подготовка жанров заранее больше не останавливается, если библиотека один раз не ответила: расширение идёт дальше по другим жанрам, возвращается к пропущенному и продолжает после перезапуска. В журнале видно, сколько сделано.

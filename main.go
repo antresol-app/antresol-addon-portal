@@ -53,6 +53,8 @@ func serve(ctx context.Context, env addonkit.Env) error {
 	a := api.New(api.Config{Store: st, Locale: env.Locale,
 		Titles: tmdb.Client{Base: core.MetadataBase("tmdb"), HTTP: core.MetadataHTTP()}})
 
+	a.ResumeWarm()
+
 	os.Remove(env.Socket) // a stale socket of an earlier run
 	ln, err := net.Listen("unix", env.Socket)
 	if err != nil {

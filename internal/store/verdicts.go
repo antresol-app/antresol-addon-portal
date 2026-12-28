@@ -52,6 +52,13 @@ func (s *Store) Verdict(n Named) (film, ok bool) {
 	return v.Film, true
 }
 
+// HasVerdicts reports whether any is kept.
+func (s *Store) HasVerdicts() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.verdicts) > 0
+}
+
 // SetVerdict keeps one for ttl; SaveVerdicts writes it.
 func (s *Store) SetVerdict(n Named, film bool, ttl time.Duration) {
 	s.mu.Lock()
