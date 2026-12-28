@@ -43,7 +43,7 @@ const (
 	// wait for more verdicts.
 	catalogSoon = 4 * time.Second
 	maxSections = 12
-	// maxSeen is how many series a cursor remembers as already shown.
+	// maxSeen is how many titles a cursor remembers as already shown.
 	maxSeen   = 300
 	maxCursor = 4 << 10
 
@@ -81,6 +81,8 @@ type walkPlace struct {
 	Page    string `json:"p,omitempty"`
 	At      int    `json:"at,omitempty"` // entries of the page already taken
 	Seen    []byte `json:"seen,omitempty"`
+
+	unknown int // the entries passed whose verdict did not come (heads.go)
 }
 
 func kindParam(c *call, kind string) bool {
@@ -351,6 +353,12 @@ func seriesMark(title string) uint32 {
 	return h.Sum32()
 }
 
+func filmMark(fid int64) uint32 {
+	h := fnv.New32a()
+	h.Write(strconv.AppendInt(nil, fid, 10))
+	return h.Sum32()
+}
+
 // entry is a title of the grid, as the web page's card has it but with the
 // large poster.
 func (a *API) entry(it portal.Item) catalogItem {
@@ -395,7 +403,7 @@ func (a *API) appCatalogItems(c *call) {
 		}
 		asked = id
 	}
-	at := walkPlace{Query: strings.Join([]string{c.lib.Link().HostPort(), kind, genre, order}, "|")}
+	at := walkPlace{Query: listQuery(c.lib, kind, genre, order)}
 	if cursor := q.Get("cursor"); cursor != "" {
 		query := at.Query
 		raw, ok := "", len(cursor) <= maxCursor
@@ -407,7 +415,13 @@ func (a *API) appCatalogItems(c *call) {
 			bad()
 			return
 		}
-	} else if genre == "" {
+	} else if genre != "" {
+		if items, rest, ok := a.keptHead(at.Query); ok {
+			a.refreshHead(c.lib, req, kind, at.Query)
+			a.answerItems(c, items, rest)
+			return
+		}
+	} else {
 		if at.Section = asked; asked == 0 {
 			sections, err := a.sectionsOf(ctx, c.lib, root, kind)
 			if err != nil {
@@ -429,14 +443,27 @@ func (a *API) appCatalogItems(c *call) {
 		}
 		req, soon = section.Request, nil
 	}
-	items, more, err := a.walk(ctx, soon, c.lib, req, kind, &at)
+	items, more, err := a.walk(ctx, walkHow{soon: soon, limit: catalogPage}, c.lib, req, kind, &at)
 	if err != nil {
 		c.fail(err)
 		return
 	}
-	out := catalogOut{Items: items}
-	if more {
-		raw, err := json.Marshal(at)
+	if !more {
+		a.answerItems(c, items, nil)
+		return
+	}
+	a.answerItems(c, items, &at)
+}
+
+// answerItems answers a page of the grid; rest is where it goes on, nil at the
+// end.
+func (a *API) answerItems(c *call, items []portal.Item, rest *walkPlace) {
+	out := catalogOut{Items: make([]catalogItem, len(items))}
+	for i, it := range items {
+		out.Items[i] = a.entry(it)
+	}
+	if rest != nil {
+		raw, err := json.Marshal(rest)
 		if err != nil {
 			c.fail(err)
 			return
@@ -444,6 +471,13 @@ func (a *API) appCatalogItems(c *call) {
 		out.Cursor = a.proxy.Seal(cursorScope, string(raw))
 	}
 	c.json(out)
+}
+
+// walkHow is how a walk goes.
+type walkHow struct {
+	soon  context.Context // see walk; nil: nothing is judged
+	limit int             // the most titles it takes
+	quiet bool            // nobody waits: one entry is judged at a time
 }
 
 // walk collects the titles of the kind from at on, leaving at where it
@@ -455,8 +489,8 @@ func (a *API) appCatalogItems(c *call) {
 // there when soon ends, and the next call takes it up. With nothing to show the
 // verdict is waited for until ctx ends; then a series' list shows the entry, as
 // its type says, and a films' list leaves it to the next call.
-func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Request, kind string, at *walkPlace) ([]catalogItem, bool, error) {
-	out := []catalogItem{}
+func (a *API) walk(ctx context.Context, how walkHow, lib *portal.Client, req portal.Request, kind string, at *walkPlace) ([]portal.Item, bool, error) {
+	soon, out := how.soon, []portal.Item{}
 	seen := map[uint32]bool{}
 	for i := 0; i+4 <= len(at.Seen); i += 4 {
 		seen[binary.BigEndian.Uint32(at.Seen[i:])] = true
@@ -473,14 +507,16 @@ func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Req
 			}
 			return nil, false, err
 		}
-		if soon != nil && l.Next != "" && l.Next != at.Page {
+		if soon != nil && !how.quiet && l.Next != "" && l.Next != at.Page {
 			a.readAhead(ctx, lib, req.Page(l.Next))
 		}
 		for ; at.At < len(l.Items); at.At++ {
 			it := l.Items[at.At]
 			if soon != nil && it.Seasonless() {
 				judged = true
-				a.checkNext(ctx, lib, l.Items[at.At:])
+				if !how.quiet {
+					a.checkNext(ctx, lib, l.Items[at.At:])
+				}
 				k, wait := a.check(ctx, lib, it), ctx
 				if len(out) > 0 {
 					wait = soon
@@ -492,12 +528,14 @@ func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Req
 					}
 				case k.film:
 					it = it.AsFilm()
+				case !k.known:
+					at.unknown++
 				}
 			}
 			if !ofKind(it, kind) {
 				continue
 			}
-			var mark uint32
+			mark := filmMark(it.FID)
 			if kind == "series" {
 				mark = seriesMark(it.Title)
 				n := portal.SeasonNumber(it)
@@ -507,26 +545,27 @@ func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Req
 					}
 					continue
 				}
-				if seen[mark] {
-					continue
-				}
 			}
-			if len(out) >= catalogPage {
+			if seen[mark] {
+				continue // a film too: the pages move when the library adds one
+			}
+			if len(out) >= how.limit {
 				return out, true, nil
 			}
 			if kind == "series" {
-				seen[mark], shown[mark], first[mark] = true, len(out), portal.SeasonNumber(it)
-				at.Seen = binary.BigEndian.AppendUint32(at.Seen, mark)
-				at.Seen = at.Seen[max(0, len(at.Seen)-4*maxSeen):]
+				shown[mark], first[mark] = len(out), portal.SeasonNumber(it)
 			}
-			out = append(out, a.entry(it))
+			seen[mark] = true
+			at.Seen = binary.BigEndian.AppendUint32(at.Seen, mark)
+			at.Seen = at.Seen[max(0, len(at.Seen)-4*maxSeen):]
+			out = append(out, it)
 		}
 		// a library that names the same page again is at its end
 		if l.Next == "" || l.Next == at.Page {
 			return out, false, nil
 		}
 		at.Page, at.At = l.Next, 0
-		if len(out) >= catalogPage || (judged && len(out) > 0 && soon.Err() != nil) {
+		if len(out) >= how.limit || (judged && len(out) > 0 && soon.Err() != nil) {
 			break
 		}
 	}

@@ -71,7 +71,7 @@ func newWorldOver(t *testing.T, wrap func(http.Handler) http.Handler, offerWait 
 		t.Fatal(err)
 	}
 	a := New(Config{Store: s, Titles: known, Locale: "ru", OfferWait: offerWait})
-	a.warmPages = 0         // the tests of warm.go set it
+	a.warmOff = true        // the tests of warm.go set it
 	t.Cleanup(a.WaitOffers) // before the library goes
 	return &world{t: t, api: a, h: a.Handler(), fake: f, srv: srv, store: s, dir: dir}
 }

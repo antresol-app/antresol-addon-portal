@@ -12,7 +12,7 @@ import (
 // The genres asked for: their entries are judged before anyone opens one, once.
 func TestGenresAreJudgedAhead(t *testing.T) {
 	w, m := partsWorld(t, nil)
-	w.api.warmPages = warmPages
+	w.api.warmOff = false
 	comedy := w.genre("Комедии")
 	w.api.warming.Wait()
 	w.api.WaitOffers()
@@ -47,7 +47,7 @@ func TestAheadGoesOnPastAFailure(t *testing.T) {
 			next.ServeHTTP(rw, r)
 		})
 	})
-	w.api.warmPages, w.api.warmSoon = 2, 0
+	w.api.warmSoon = 0
 	lib := w.api.client.Load()
 	if _, err := lib.Root(t.Context()); err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestARefusedEntryIsRemembered(t *testing.T) {
 
 func TestANewLinkEndsTheRounds(t *testing.T) {
 	w, _ := partsWorld(t, nil)
-	w.api.warmPages = 1
+	w.api.warmOff = false
 	w.genre("Комедии")
 	w.api.warming.Wait()
 	w.linked()

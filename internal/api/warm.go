@@ -1,11 +1,12 @@
 package api
 
-// The genres judged ahead. Which entries marked as seasons are films is asked
-// of the library one by one, and it may take seconds over each, so the first
-// visit to a genre would fill slowly. Once an app has asked for the genres, the
-// first pages of every genre are judged in the background, one entry at a time,
-// and again every day; the verdicts are kept, so then only what is new is
-// asked. After a restart it goes on by itself.
+// The genres read ahead. Which entries marked as seasons are films is asked of
+// the library one by one, and it may take seconds over each, and a genre may
+// hold few series among its films: the first visit would fill slowly. Once an
+// app has asked for the genres, the beginning of every genre's list of films
+// and of series is read in the background, one entry at a time, and again every
+// day, and kept (heads.go). After a restart it goes on by itself, past what is
+// fresh.
 
 import (
 	"context"
@@ -17,8 +18,8 @@ import (
 )
 
 const (
-	// warmPages is how many of the library's pages of a genre are judged.
-	warmPages  = 3
+	// warmSaved is how many lists are read between two writes.
+	warmSaved  = 5
 	warmEvery  = 24 * time.Hour
 	warmBudget = time.Hour
 	// what the library did not answer is asked for again: soon, once; then
@@ -32,7 +33,7 @@ const (
 
 // ResumeWarm goes on judging ahead after a restart, if it was ever begun.
 func (a *API) ResumeWarm() {
-	if a.cfg.Store.HasVerdicts() {
+	if a.cfg.Store.Begun() {
 		time.AfterFunc(warmAfter, func() {
 			if lib := a.client.Load(); lib != nil {
 				a.warm(lib)
@@ -45,7 +46,7 @@ func (a *API) ResumeWarm() {
 func (a *API) warm(lib *portal.Client) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.warmPages == 0 || a.warmStop != nil || a.client.Load() != lib {
+	if a.warmOff || a.warmStop != nil || a.client.Load() != lib {
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -70,11 +71,12 @@ func (a *API) warm(lib *portal.Client) {
 	}()
 }
 
-// warmRound judges the first pages of every genre; true: some of them, or of
-// their entries, went unanswered.
+// warmRound reads the beginning of every genre's list, the series' first: they
+// are the rare ones. True: some went unanswered.
 func (a *API) warmRound(ctx context.Context, lib *portal.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, warmBudget)
 	defer cancel()
+	defer a.cfg.Store.SaveHeads()
 	root, err := lib.Root(ctx)
 	if err != nil {
 		log.Print("portal: genres ahead: not begun: ", err)
@@ -88,54 +90,38 @@ func (a *API) warmRound(ctx context.Context, lib *portal.Client) bool {
 	genres := root.Filters[g].Options
 	log.Printf("portal: genres ahead: %d genres", len(genres))
 	began := time.Now()
-	pages, entries, unread, unknown := 0, 0, 0, 0
-	// every genre's first page before any genre's second
-	at, over := make([]string, len(genres)), make([]bool, len(genres))
-	for range a.warmPages {
+	lists, kept, titles, failed, refused, unknown := 0, 0, 0, 0, 0, 0
+	for _, kind := range []string{"series", "movie"} {
 		for i, o := range genres {
-			if over[i] || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			query := listQuery(lib, kind, genreID(o.Request), "")
+			if a.freshHead(query) {
+				kept++
 				continue
 			}
-			l, err := a.warmPage(ctx, lib, portal.Request(nil).With(o.Request).Page(at[i]))
+			n, un, err := a.readHead(ctx, lib, portal.Request(nil).With(o.Request), kind, query)
+			unknown += un
 			if err != nil {
-				// this genre only: the others may well answer
-				over[i] = true
-				if !unanswerable(err) {
-					unread++
+				// this list only: the others may well be read
+				if errors.Is(err, portal.ErrRefused) {
+					refused++
+				} else {
+					failed++
 				}
-				log.Printf("portal: genres ahead: genre %d of %d not read: %v", i+1, len(genres), err)
+				log.Printf("portal: genres ahead: genre %d of %d, %s: not read: %v", i+1, len(genres), kind, err)
 				continue
 			}
-			pages++
-			for _, it := range l.Items {
-				if it.Seasonless() && ctx.Err() == nil {
-					entries++
-					if _, known := a.isFilm(ctx, lib, it); !known {
-						unknown++
-					}
-				}
+			titles += n
+			if lists++; lists%warmSaved == 0 {
+				a.cfg.Store.SaveHeads()
 			}
-			over[i] = l.Next == "" || l.Next == at[i]
-			at[i] = l.Next
 		}
 	}
-	log.Printf("portal: genres ahead: done in %s: %d pages, %d entries, unanswered: %d genres, %d entries",
-		time.Since(began).Round(time.Second), pages, entries, unread, unknown)
-	return unread+unknown > 0 || ctx.Err() != nil
-}
-
-// warmPage is a page of the library, asked for twice when it does not answer.
-func (a *API) warmPage(ctx context.Context, lib *portal.Client, req portal.Request) (portal.List, error) {
-	l, err := lib.CatalogPage(ctx, req)
-	if err == nil || unanswerable(err) {
-		return l, err
-	}
-	select {
-	case <-time.After(a.warmSoon):
-	case <-ctx.Done():
-		return l, ctx.Err()
-	}
-	return lib.CatalogPage(ctx, req)
+	log.Printf("portal: genres ahead: done in %s: %d lists read (%d titles), %d were fresh, not read: %d, refused: %d, entries unanswered: %d",
+		time.Since(began).Round(time.Second), lists, titles, kept, failed, refused, unknown)
+	return failed+unknown > 0 || ctx.Err() != nil
 }
 
 // unanswerable: the library did answer, and asking again brings the same.

@@ -77,10 +77,12 @@ type API struct {
 	soon, budget time.Duration
 	// the genres judged ahead (warm.go): warmStop ends the link's rounds, nil
 	// when none are going on (under mu)
-	warmPages int
-	warmSoon  time.Duration
-	warmStop  context.CancelFunc
-	warming   sync.WaitGroup
+	warmOff  bool // tests
+	warmSoon time.Duration
+	warmStop context.CancelFunc
+	warming  sync.WaitGroup
+	// the kept beginnings being read anew (heads.go, under mu)
+	refreshing map[string]bool
 
 	openSlots  chan struct{} // the entries being looked up in the metadata
 	offerSlots chan struct{} // the offers' lookups going on
@@ -93,7 +95,7 @@ func New(cfg Config) *API {
 		offers: map[offerKey]*offerLook{}, offerSlots: make(chan struct{}, lookupsAtOnce),
 		opened: map[openKey]opened{}, genres: map[string]genreNames{}, openSlots: make(chan struct{}, opensAtOnce),
 		checks: map[checkKey]*check{}, checkSlots: make(chan struct{}, checksAtOnce), searchSlots: make(chan struct{}, searchesAtOnce),
-		soon: catalogSoon, budget: catalogBudget, warmPages: warmPages, warmSoon: warmSoon}
+		soon: catalogSoon, budget: catalogBudget, warmSoon: warmSoon, refreshing: map[string]bool{}}
 	a.proxy = stream.New(stream.Options{Base: mediaBase, Allow: a.hostPort, Secret: a.key})
 	if raw := cfg.Store.Link(); raw != "" {
 		if l, err := portal.ParseLink(raw); err == nil {

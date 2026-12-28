@@ -52,11 +52,11 @@ func (s *Store) Verdict(n Named) (film, ok bool) {
 	return v.Film, true
 }
 
-// HasVerdicts reports whether any is kept.
-func (s *Store) HasVerdicts() bool {
+// Begun reports whether anything of the genres is kept.
+func (s *Store) Begun() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.verdicts) > 0
+	return len(s.verdicts) > 0 || len(s.heads) > 0
 }
 
 // SetVerdict keeps one for ttl; SaveVerdicts writes it.

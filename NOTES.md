@@ -1,5 +1,7 @@
-- Telling the genres' titles apart ahead no longer stops when the library fails to answer once: it goes on with the other genres, comes back to what was missed, and goes on after a restart. The log says how far it got.
+- In the apps' catalogue a genre opens at once with its first rows of films or series, also after a restart: they are collected ahead, kept on disk and brought up to date in the background.
+- An answer of the library that does not read is asked for again.
 
 ---
 
-- Подготовка жанров заранее больше не останавливается, если библиотека один раз не ответила: расширение идёт дальше по другим жанрам, возвращается к пропущенному и продолжает после перезапуска. В журнале видно, сколько сделано.
+- В каталоге приложений жанр сразу открывается с первыми рядами фильмов или сериалов, в том числе после перезапуска: они собираются заранее, хранятся на диске и обновляются в фоне.
+- Если ответ библиотеки не удалось разобрать, он запрашивается ещё раз.
