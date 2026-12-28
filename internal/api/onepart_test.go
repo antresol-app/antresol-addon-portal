@@ -166,6 +166,7 @@ func TestOnePartFilmsInAGenre(t *testing.T) {
 			t.Error(k.fid, v.until)
 		}
 	}
+	w.api.WaitOffers() // the page read ahead
 	w.linked()
 	if len(w.api.checks) != 0 {
 		t.Error("kept across links")

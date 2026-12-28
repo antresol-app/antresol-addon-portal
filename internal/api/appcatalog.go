@@ -541,7 +541,7 @@ func (a *API) readAhead(ctx context.Context, lib *portal.Client, req portal.Requ
 		defer a.looking.Done()
 		ctx, cancel := context.WithTimeout(ctx, lookupBudget)
 		defer cancel()
-		if l, err := lib.CatalogPage(ctx, req); err == nil {
+		if l, err := lib.CatalogPage(ctx, req); err == nil && a.client.Load() == lib {
 			a.checkNext(ctx, lib, l.Items)
 		}
 	}(context.WithoutCancel(ctx))
