@@ -21,6 +21,10 @@ type Head struct {
 	At   time.Time       `json:"at"`
 	// Part: something in it went unanswered, so it is to be read again soon.
 	Part bool `json:"part,omitempty"`
+	// Deep: it is short after all the pages one reading may take.
+	Deep bool `json:"deep,omitempty"`
+	// Whole is when it was last read from its first page to its end.
+	Whole time.Time `json:"whole"`
 }
 
 // HeadItem is what a card of the grid is made of.

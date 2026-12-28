@@ -99,6 +99,8 @@ type List struct {
 	Count int
 	// Next is the cursor of the next page ("" on the last one).
 	Next string
+	// Odd says what was wrong with an answer taken for the end of the list.
+	Odd string
 }
 
 // Request is what is sent to the library besides the key: flat fields.
@@ -161,6 +163,8 @@ func num(v any) float64 {
 	switch x := v.(type) {
 	case float64:
 		return x
+	case int:
+		return float64(x)
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(strings.ReplaceAll(x, ",", ".")), 64)
 		if err == nil {

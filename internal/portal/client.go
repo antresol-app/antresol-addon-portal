@@ -199,8 +199,8 @@ func (c *Client) send(ctx context.Context, req Request) ([]byte, error) {
 	var head struct {
 		Type any `json:"type"`
 	}
-	if json.Unmarshal(out, &head) != nil {
-		return nil, bad(kindOf(out) + " of " + strconv.Itoa(len(out)) + " bytes, does not read")
+	if err := json.Unmarshal(out, &head); err != nil {
+		return nil, unread(out, err)
 	}
 	// a refusal comes with status 200: {"type":"error", …}
 	if head.Type == typeError {
@@ -211,6 +211,43 @@ func (c *Client) send(ctx context.Context, req Request) ([]byte, error) {
 
 func (c *Client) answer(ctx context.Context, req Request, ttl time.Duration) (answer, error) {
 	return parse(c.ask(ctx, req, ttl, false))
+}
+
+// maxStub bounds an answer that may be a page past the end of a list.
+const maxStub = 512
+
+// stub is an answer that is short, closed and no JSON: a list may answer so for
+// a page past its last one.
+type stub struct{ error }
+
+func (s stub) Unwrap() error { return s.error }
+
+// unread is the error of an answer that is no JSON: where it breaks, and the
+// one character there.
+func unread(out []byte, err error) error {
+	why := kindOf(out) + " of " + strconv.Itoa(len(out)) + " bytes, does not read"
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		return bad(why)
+	}
+	e := bad(why + " at " + strconv.FormatInt(syntax.Offset, 10) + ": " + syntax.Error())
+	text := bytes.TrimSpace(out)
+	if len(text) <= maxStub && kindOf(text) == "object" && text[len(text)-1] == '}' {
+		return stub{e}
+	}
+	return e
+}
+
+// page is the list in the answer to req; past the first page a stub is its end.
+func page(req Request, a answer, err error) (List, error) {
+	var s stub
+	if errors.As(err, &s) && num(req["offset"]) > 0 {
+		return List{Items: []Item{}, Odd: s.Error()}, nil
+	}
+	if err != nil {
+		return List{}, err
+	}
+	return listOf(a), nil
 }
 
 // bad is ErrBadAnswer with what is wrong with it: never a word of the answer.
@@ -274,19 +311,13 @@ func (c *Client) Check(ctx context.Context) (Root, error) {
 // List is the page a request names.
 func (c *Client) List(ctx context.Context, req Request) (List, error) {
 	a, err := c.answer(ctx, req, listTTL)
-	if err != nil {
-		return List{}, err
-	}
-	return listOf(a), nil
+	return page(req, a, err)
 }
 
 // CatalogPage is List for the apps' catalogue.
 func (c *Client) CatalogPage(ctx context.Context, req Request) (List, error) {
 	a, err := parse(c.askIn(ctx, c.lane, req, catalogTTL, false))
-	if err != nil {
-		return List{}, err
-	}
-	return listOf(a), nil
+	return page(req, a, err)
 }
 
 // Search is the titles that the library finds for query.

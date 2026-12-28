@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -257,5 +258,34 @@ func TestOddLists(t *testing.T) {
 	_, c := serve(t, func(map[string]any) (int, string) { return 404, "" })
 	if _, err := c.List(context.Background(), Request{"cmd": "flicks"}); err == nil || !strings.Contains(err.Error(), "status 404") {
 		t.Error(err)
+	}
+}
+
+// A short closed answer that is no JSON ends a list after its first page; on
+// the first page, or cut short, it is a failure. Where it breaks is said.
+func TestAStubEndsAList(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		offset int
+		ends   bool
+	}{
+		{`{"type":"category","title":"Слово","count":,"items":[]}`, 30, true},
+		{`{"type":"category","title":"Слово","count":,"items":[]}`, 0, false},
+		{`{"type":"category","title":"Слово","items":[{"type":`, 30, false},
+		{`<html>{}</html>`, 30, false},
+		{`{"count":,"x":"` + strings.Repeat("а", maxStub) + `"}`, 30, false},
+	} {
+		_, cl := serve(t, func(map[string]any) (int, string) { return 200, c.body })
+		for name, ask := range map[string]func(context.Context, Request) (List, error){"list": cl.List, "catalogue": cl.CatalogPage} {
+			l, err := ask(context.Background(), Request{"cmd": "flicks"}.Page(strconv.Itoa(c.offset)))
+			why := l.Odd
+			if err != nil {
+				why = err.Error()
+			}
+			if (err == nil) != c.ends || (err != nil && !errors.Is(err, ErrBadAnswer)) || len(l.Items) > 0 || l.Next != "" ||
+				!strings.Contains(why, "does not read at ") || strings.Contains(why, "Слово") {
+				t.Errorf("%s %+v: %+v %v", name, c, l, err)
+			}
+		}
 	}
 }

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,5 +118,87 @@ func TestARoundSkipsWhatIsFresh(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(w.dir, "heads.json"))
 	if err != nil || strings.Contains(string(b), fakeportal.Key) {
 		t.Error("the key is in the file, or there is none:", err)
+	}
+}
+
+// A genre whose series lie far apart is read until there are enough of them,
+// and later goes on from where it stopped; the first pages are read anew.
+func TestARareGenreIsReadDeep(t *testing.T) {
+	var calls, fresh atomic.Int32
+	w := oddWorld(t, func(body map[string]any) any {
+		if body["filter"] != "on" {
+			return nil
+		}
+		calls.Add(1)
+		offset, _ := body["offset"].(float64)
+		n := int(offset)
+		items := []any{map[string]any{"type": "stream", "title": "Фильм " + strconv.Itoa(n), "fid": 5000 + n, "year": 2000}}
+		if n%10 == 9 {
+			items = append(items, seasonEntry(7000+n, "Редкий "+strconv.Itoa(n)+". Сезон 1.", 2001))
+		}
+		if n == 2 && fresh.Load() > 0 {
+			items = append(items, seasonEntry(8000, "Новый. Сезон 1.", 2026))
+		}
+		items = append(items, map[string]any{"type": "next", "title": "next", "request": map[string]any{"offset": n + 1}})
+		if n == 400 {
+			return json.RawMessage(`{"type":"category","items":[]}`)
+		}
+		return map[string]any{"type": "category", "items": items}
+	})
+	w.api.warmSoon = 0
+	lib := w.api.client.Load()
+	root, err := lib.Root(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.genre("Комедии")
+	req, _ := genreRequest(root, id)
+	query := listQuery(lib, "series", id, "")
+	read := func() ([]string, int) {
+		t.Helper()
+		w.linked() // no page is kept
+		lib := w.api.client.Load()
+		calls.Store(0)
+		if _, err := w.api.readHead(t.Context(), lib, req, "series", query); err != nil {
+			t.Fatal(err)
+		}
+		items, _, _ := w.api.keptHead(query)
+		var names []string
+		for _, it := range items {
+			names = append(names, it.Title)
+		}
+		return names, int(calls.Load())
+	}
+
+	// kept by an older version: short, and not to be read again for an hour
+	w.api.cfg.Store.SetHead(query, store.Head{Items: []store.HeadItem{{Type: "multistream", FID: 7009, Title: "Редкий 9. Сезон 1."}}, Rest: []byte(`{"q":` + strconv.Quote(query) + `,"p":"25"}`)})
+	if w.api.freshHead(query) {
+		t.Error("a short beginning is taken for whole")
+	}
+	first, n := read()
+	// a page's rest is taken whole, so up to a page's walk more
+	if len(first) < headTitles || n < 10*headTitles || !w.api.freshHead(query) {
+		t.Fatal(len(first), n)
+	}
+	fresh.Store(1)
+	second, n := read()
+	if n > headWalks*catalogRequests {
+		t.Error("read from the start again, requests:", n)
+	}
+	if want := append([]string{"Новый. Сезон 1."}, first...); !slices.Equal(second, want) {
+		t.Errorf("%v, want %v", second, want)
+	}
+	// and the list goes on after them with no title twice
+	w.genre("Комедии")
+	got := w.every("series", id, true)
+	seen := map[string]bool{}
+	for _, r := range got {
+		if seen[r] {
+			t.Error("twice:", r)
+		}
+		seen[r] = true
+	}
+	if len(got) != 41 { // 40 in 400 pages and the new one
+		t.Error(len(got), got)
 	}
 }

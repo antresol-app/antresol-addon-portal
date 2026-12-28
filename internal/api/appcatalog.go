@@ -82,7 +82,14 @@ type walkPlace struct {
 	At      int    `json:"at,omitempty"` // entries of the page already taken
 	Seen    []byte `json:"seen,omitempty"`
 
-	unknown int // the entries passed whose verdict did not come (heads.go)
+	unknown int    // the entries passed whose verdict did not come (heads.go)
+	odd     string // portal.List.Odd of the last page
+}
+
+// see remembers a title as shown.
+func (p *walkPlace) see(mark uint32) {
+	p.Seen = binary.BigEndian.AppendUint32(p.Seen, mark)
+	p.Seen = p.Seen[max(0, len(p.Seen)-4*maxSeen):]
 }
 
 func kindParam(c *call, kind string) bool {
@@ -359,6 +366,13 @@ func filmMark(fid int64) uint32 {
 	return h.Sum32()
 }
 
+func markOf(kind string, it portal.Item) uint32 {
+	if kind == "series" {
+		return seriesMark(it.Title)
+	}
+	return filmMark(it.FID)
+}
+
 // entry is a title of the grid, as the web page's card has it but with the
 // large poster.
 func (a *API) entry(it portal.Item) catalogItem {
@@ -507,6 +521,7 @@ func (a *API) walk(ctx context.Context, how walkHow, lib *portal.Client, req por
 			}
 			return nil, false, err
 		}
+		at.odd = l.Odd
 		if soon != nil && !how.quiet && l.Next != "" && l.Next != at.Page {
 			a.readAhead(ctx, lib, req.Page(l.Next))
 		}
@@ -535,9 +550,8 @@ func (a *API) walk(ctx context.Context, how walkHow, lib *portal.Client, req por
 			if !ofKind(it, kind) {
 				continue
 			}
-			mark := filmMark(it.FID)
+			mark := markOf(kind, it)
 			if kind == "series" {
-				mark = seriesMark(it.Title)
 				n := portal.SeasonNumber(it)
 				if i, ok := shown[mark]; ok {
 					if n < first[mark] && it.Year > 0 {
@@ -556,8 +570,7 @@ func (a *API) walk(ctx context.Context, how walkHow, lib *portal.Client, req por
 				shown[mark], first[mark] = len(out), portal.SeasonNumber(it)
 			}
 			seen[mark] = true
-			at.Seen = binary.BigEndian.AppendUint32(at.Seen, mark)
-			at.Seen = at.Seen[max(0, len(at.Seen)-4*maxSeen):]
+			at.see(mark)
 			out = append(out, it)
 		}
 		// a library that names the same page again is at its end

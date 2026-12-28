@@ -123,8 +123,11 @@ func (a *API) warmRound(ctx context.Context, lib *portal.Client) bool {
 				kept++
 				continue
 			}
-			n, un, err := a.readHead(ctx, lib, portal.Request(nil).With(o.Request), x.kind, query)
-			unknown += un
+			r, err := a.readHead(ctx, lib, portal.Request(nil).With(o.Request), x.kind, query)
+			unknown += r.unknown
+			if r.odd != "" {
+				log.Printf("portal: genres ahead: genre %d of %d, %s: %d titles, taken for the list's end: %s", x.n+1, len(genres), x.kind, r.titles, r.odd)
+			}
 			if err != nil {
 				// this list only: the others may well be read
 				if errors.Is(err, portal.ErrRefused) {
@@ -132,13 +135,13 @@ func (a *API) warmRound(ctx context.Context, lib *portal.Client) bool {
 				} else {
 					missed = append(missed, x)
 				}
-				log.Printf("portal: genres ahead: genre %d of %d, %s: stopped after %d titles: %v", x.n+1, len(genres), x.kind, n, err)
+				log.Printf("portal: genres ahead: genre %d of %d, %s: stopped after %d titles: %v", x.n+1, len(genres), x.kind, r.titles, err)
 				continue
 			}
-			if un > 0 {
+			if r.unknown > 0 {
 				missed = append(missed, x)
 			}
-			titles += n
+			titles += r.titles
 			if read++; read%warmSaved == 0 {
 				a.cfg.Store.SaveHeads()
 			}

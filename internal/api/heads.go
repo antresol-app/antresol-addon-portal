@@ -22,7 +22,10 @@ const (
 	// the library more is taken whole, up to catalogPage.
 	headTitles = 18
 	// headWalks bounds the requests for one list: catalogRequests each.
-	headWalks   = 5
+	headWalks = 5
+	// headDeep is the same for a beginning that is short after those.
+	headDeep    = 40
+	headWhole   = 7 * 24 * time.Hour
 	headFresh   = time.Hour
 	headRefresh = 5 * time.Minute
 )
@@ -52,40 +55,62 @@ func (a *API) keptHead(query string) ([]portal.Item, *walkPlace, bool) {
 // freshHead reports a kept beginning that need not be read again yet.
 func (a *API) freshHead(query string) bool {
 	h, ok := a.cfg.Store.Head(query)
-	return ok && !h.Part && time.Since(h.At) < headFresh
+	short := len(h.Items) < headTitles && len(h.Rest) > 0 && !h.Deep
+	return ok && !h.Part && !short && time.Since(h.At) < headFresh
 }
 
-// readHead collects the beginning of a genre's list and keeps it. It says how
-// many titles it holds and how many entries went unanswered. When the library
-// fails midway, a beginning kept before stays, else what there is is kept.
-func (a *API) readHead(ctx context.Context, lib *portal.Client, req portal.Request, kind, query string) (titles, unknown int, err error) {
+// headRead is how the reading of a beginning went.
+type headRead struct {
+	titles  int
+	unknown int    // the entries that went unanswered
+	odd     string // the answer taken for the list's end (portal.List.Odd)
+}
+
+// readHead collects the beginning of a genre's list and keeps it. The first
+// pages are read anew; what an earlier reading found past them stays, and a
+// beginning still short goes on from where that one stopped: rare titles may
+// lie over a hundred pages apart. The whole is read anew every headWhole. When
+// the library fails midway what there is is kept, unless there was more before.
+func (a *API) readHead(ctx context.Context, lib *portal.Client, req portal.Request, kind, query string) (headRead, error) {
 	at := walkPlace{Query: query}
 	var items []portal.Item
+	var err error
 	more := true
-	for n := 0; n < headWalks && more && len(items) < headTitles; n++ {
-		var got []portal.Item
-		got, more, err = a.walkAhead(ctx, lib, req, kind, &at, catalogPage-len(items))
-		if err != nil {
-			break
-		}
-		items = append(items, got...)
-	}
-	if ctx.Err() != nil {
-		return len(items), at.unknown, ctx.Err()
-	}
-	if err != nil {
-		if _, _, kept := a.keptHead(query); kept || len(items) == 0 {
-			return len(items), at.unknown, err
+	read := func(walks int) {
+		for n := 0; n < walks && more && err == nil && len(items) < headTitles; n++ {
+			var got []portal.Item
+			got, more, err = a.walkAhead(ctx, lib, req, kind, &at, catalogPage-len(items))
+			items = append(items, got...)
 		}
 	}
-	h := store.Head{Part: err != nil || at.unknown > 0}
+	read(headWalks)
+	whole := time.Now()
+	old, _ := a.cfg.Store.Head(query)
+	before, rest, kept := a.keptHead(query)
+	if kept && more && len(items) < headTitles && time.Since(old.Whole) < headWhole {
+		whole = old.Whole
+		more = rest != nil
+		items, at = joined(kind, items, at, before, rest)
+	}
+	deep := len(items) < headTitles && more && err == nil
+	if deep {
+		read(headDeep)
+	}
+	out := headRead{len(items), at.unknown, at.odd}
+	if ctx.Err() != nil && len(items) <= len(before) {
+		return out, ctx.Err()
+	}
+	if err != nil && (len(items) == 0 || len(items) < len(before)) {
+		return out, err
+	}
+	h := store.Head{Part: err != nil || at.unknown > 0, Whole: whole, Deep: deep && err == nil}
 	for _, x := range items {
 		h.Items = append(h.Items, store.HeadItem{Type: x.Type, FID: x.FID, Title: x.Title, Year: x.Year, Img: x.Img, Thumb: x.Thumb, UHD: x.UHD, HDR: x.HDR})
 	}
 	if more {
 		raw, jerr := json.Marshal(at)
 		if jerr != nil {
-			return len(items), at.unknown, jerr
+			return out, jerr
 		}
 		h.Rest = raw
 	}
@@ -94,7 +119,31 @@ func (a *API) readHead(ctx context.Context, lib *portal.Client, req portal.Reque
 		a.cfg.Store.SetHead(query, h)
 	}
 	a.mu.Unlock()
-	return len(items), at.unknown, err
+	return out, err
+}
+
+// joined is the pages read anew followed by what was found past them before,
+// and the place where that reading stopped.
+func joined(kind string, items []portal.Item, at walkPlace, before []portal.Item, rest *walkPlace) ([]portal.Item, walkPlace) {
+	have := map[uint32]bool{}
+	for _, it := range items {
+		have[markOf(kind, it)] = true
+	}
+	for _, it := range before {
+		if m := markOf(kind, it); !have[m] {
+			have[m] = true
+			items = append(items, it)
+		}
+	}
+	if rest == nil {
+		return items, at
+	}
+	end := *rest
+	end.unknown, end.odd, end.Seen = at.unknown, at.odd, nil
+	for _, it := range items {
+		end.see(markOf(kind, it))
+	}
+	return items, end
 }
 
 // walkAhead is a walk that takes its time, and asks again once when the library

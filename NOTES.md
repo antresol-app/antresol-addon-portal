@@ -1,7 +1,7 @@
-- A page of the library with nothing in its list's place is taken for an empty one, and a numbered list is read: some genres stopped being read there.
-- What the library stumbled at is asked for again at the end of the same round; the log says what an answer that does not read looks like (never what it holds).
+- A genre with few series among its films is read further ahead, so it opens with full rows. What was found is kept, and the next reading goes on from there.
+- A broken last page of the library's list is taken for the list's end; the log says where such an answer breaks.
 
 ---
 
-- Страница библиотеки без списка считается пустой, а пронумерованный список читается: на таких ответах мог прерываться сбор жанров.
-- То, что библиотека не отдала, запрашивается ещё раз в конце того же обхода. В журнале видно, как устроен ответ, который не удалось разобрать, но не его содержимое.
+- Жанр, в котором среди фильмов мало сериалов, заранее читается дальше и открывается с полными рядами. Найденное сохраняется, и следующее чтение идёт с того же места.
+- Испорченная последняя страница списка библиотеки считается его концом. В журнале видно, в каком месте ломается такой ответ.
