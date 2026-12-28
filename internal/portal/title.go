@@ -12,6 +12,7 @@ import (
 
 var (
 	seasonSuffix = regexp.MustCompile(`(?i)^(.*?[^\s.(\[])[\s.]*[(\[]?\s*(?:сезон|season)\s*(\d{1,3})\s*[)\]]?[\s.]*$`)
+	issueSuffix  = regexp.MustCompile(`(?i)[(\[]\s*(?:сезон|season)\s*\d+\s*[,.]?\s*(?:выпуск|серия|эпизод|issue|episode)\s*\d+\s*[)\]]\s*$`)
 	versionTag   = regexp.MustCompile(`(?i)(?:\s+|^)(\[hdr\]|\[4k\]|4k|hdr)\s*$`)
 )
 
@@ -51,6 +52,10 @@ func ParseTitle(title string) Parsed {
 	}
 	return p
 }
+
+// Issue reports one issue of a programme that the library lists by itself, as
+// a film: «Name (сезон 1, выпуск 99)».
+func (i Item) Issue() bool { return issueSuffix.MatchString(i.Title) }
 
 // Key is what two spellings of a title's name share: the version and season
 // marks, punctuation and case do not count, and ё is е.

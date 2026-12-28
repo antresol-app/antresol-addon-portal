@@ -367,3 +367,52 @@ func TestOnePartBudgetRunsOut(t *testing.T) {
 		t.Fatal(rest)
 	}
 }
+
+// After a restart the verdicts are there: nobody is asked again.
+func TestOnePartVerdictsAreKept(t *testing.T) {
+	w, m := partsWorld(t, nil)
+	comedy := w.genre("Комедии")
+	want := w.every("series", comedy, true)
+	w.api.WaitOffers()
+
+	w.api.mu.Lock()
+	clear(w.api.checks)
+	w.api.mu.Unlock()
+	asked := m.asked.Load()
+	if got := w.every("series", comedy, true); !slices.Equal(got, want) {
+		t.Fatal(got, want)
+	}
+	if n := m.asked.Load() - asked; n != 0 {
+		t.Error("the metadata was asked again:", n)
+	}
+}
+
+// Slow metadata: a page's entries are judged side by side.
+func TestOnePartSearchesSideBySide(t *testing.T) {
+	w, m := partsWorld(t, nil)
+	slow := &slowMeta{meta: m}
+	w.api.cfg.Titles = slow
+	items := make([]portal.Item, 12)
+	for i := range items {
+		items[i] = portal.Item{Type: "multistream", FID: int64(9000 + i), Title: "Nobody", Year: 1990}
+	}
+	w.api.checkNext(t.Context(), w.api.client.Load(), items)
+	w.api.WaitOffers()
+	if n := slow.most.Load(); n != searchesAtOnce {
+		t.Error("asked at a time:", n)
+	}
+}
+
+type slowMeta struct {
+	*meta
+	now, most atomic.Int32
+}
+
+func (m *slowMeta) Search(ctx context.Context, kind, query string, year int) ([]portal.Candidate, bool, error) {
+	n := m.now.Add(1)
+	defer m.now.Add(-1)
+	for x := m.most.Load(); n > x && !m.most.CompareAndSwap(x, n); x = m.most.Load() {
+	}
+	time.Sleep(20 * time.Millisecond)
+	return m.meta.Search(ctx, kind, query, year)
+}

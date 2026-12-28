@@ -1,5 +1,7 @@
-- Films that your provider marks as series of one episode are films again: they are listed under Films when a genre is chosen, not under Series, open and play as films, and are offered on the film's page. A genre's list may come a few entries at a time while they are being told apart.
+- A genre under Series fills faster: more titles are told apart at once, the next page is read ahead, and what was found is remembered after a restart.
+- Single episodes of TV shows ("season 1, issue 99") are no longer listed as films in the apps.
 
 ---
 
-- Фильмы, которые провайдер помечает как сериалы из одной серии, снова фильмы: с выбранным жанром они в «Фильмах», а не в «Сериалах», открываются и играют как фильмы и предлагаются на странице фильма. Пока расширение их распознаёт, список жанра может приходить понемногу.
+- Жанр в «Сериалах» заполняется быстрее: расширение распознаёт больше записей сразу, заранее читает следующую страницу и помнит найденное после перезапуска.
+- Отдельные выпуски передач («сезон 1, выпуск 99») больше не показываются в приложениях среди фильмов.

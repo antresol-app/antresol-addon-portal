@@ -16,14 +16,21 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-portal/internal/portal"
+	"github.com/antresol-app/antresol-addon-portal/internal/store"
 )
 
 const (
 	verdictTTL = 24 * time.Hour
 	// checksAtOnce leaves one of the library's three requests to the person.
 	checksAtOnce = 2
-	// checkAhead is how many entries of a list are judged before their turn.
-	checkAhead = 8
+	// searchesAtOnce is how many entries the metadata is asked about at a time.
+	searchesAtOnce = 6
+	// checkAhead is how many entries of a list are judged before their turn: a
+	// page of the library.
+	checkAhead = 30
+	// How long a verdict outlives a restart. A film stays one; an entry of one
+	// episode may only have begun, or the metadata may learn of the film.
+	filmKept, seriesKept = 30 * 24 * time.Hour, 3 * 24 * time.Hour
 )
 
 type checkKey struct {
@@ -74,25 +81,61 @@ func (a *API) check(ctx context.Context, lib *portal.Client, it portal.Item) *ch
 	}
 	k := &check{done: make(chan struct{})}
 	a.checks[key] = k
+	entry := store.Named{Library: lib.Link().HostPort(), FID: it.FID, Name: portal.Key(it.Title), Year: it.Year}
+	if film, ok := a.cfg.Store.Verdict(entry); ok {
+		k.film, k.known, k.until = film, true, time.Now().Add(verdictTTL)
+		close(k.done)
+		return k
+	}
+	a.checking++
 	a.looking.Add(1)
 	go func(ctx context.Context) {
 		defer a.looking.Done()
-		defer close(k.done)
 		ctx, cancel := context.WithTimeout(ctx, lookupBudget)
 		defer cancel()
-		select {
-		case a.checkSlots <- struct{}{}:
-			k.film, k.known = a.judge(ctx, lib, it)
-			<-a.checkSlots
-		case <-ctx.Done():
-		}
+		k.film, k.known = a.judge(ctx, lib, it)
 		ttl := verdictTTL
 		if !k.known {
 			ttl = missTTL
 		}
 		k.until = time.Now().Add(ttl)
+		close(k.done)
+		if k.known {
+			kept := seriesKept
+			if k.film {
+				kept = filmKept
+			}
+			a.cfg.Store.SetVerdict(entry, k.film, kept)
+		}
+		a.mu.Lock()
+		a.checking--
+		last := a.checking == 0
+		a.mu.Unlock()
+		if last {
+			a.cfg.Store.SaveVerdicts() // one write for a page's worth
+		}
 	}(context.WithoutCancel(ctx))
 	return k
+}
+
+// slot runs f once one of slots is free; false: ctx ended first.
+func slot(ctx context.Context, slots chan struct{}, f func()) bool {
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+		f()
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// searched is dated in its turn at the metadata.
+func (a *API) searched(ctx context.Context, kind string, it portal.Item, years ...int) (ids []int, all bool, err error) {
+	if !slot(ctx, a.searchSlots, func() { ids, all, err = a.dated(ctx, kind, it, years...) }) {
+		err = ctx.Err()
+	}
+	return ids, all, err
 }
 
 func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (film, known bool) {
@@ -102,7 +145,7 @@ func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (fi
 	// how far the nearest film is: its own year, or one off
 	off := -1
 	for i, years := range [][]int{{it.Year}, {it.Year - 1, it.Year + 1}} {
-		ids, _, err := a.dated(ctx, "movie", it, years...)
+		ids, _, err := a.searched(ctx, "movie", it, years...)
 		if err != nil {
 			return false, false
 		}
@@ -114,8 +157,9 @@ func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (fi
 	if off < 0 {
 		return false, true
 	}
-	f, err := lib.Flick(ctx, it.FID, false)
-	if err != nil {
+	var f portal.Flick
+	var err error
+	if !slot(ctx, a.checkSlots, func() { f, err = lib.Flick(ctx, it.FID, false) }) || err != nil {
 		return false, false
 	}
 	if !f.OnePart() {
@@ -123,7 +167,7 @@ func (a *API) judge(ctx context.Context, lib *portal.Client, it portal.Item) (fi
 	}
 	// only a series of the entry's own year matches better than a film a year off
 	if off > 0 {
-		ids, all, err := a.dated(ctx, "series", it, it.Year)
+		ids, all, err := a.searched(ctx, "series", it, it.Year)
 		if err != nil {
 			return false, false
 		}

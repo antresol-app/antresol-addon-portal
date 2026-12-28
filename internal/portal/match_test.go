@@ -36,6 +36,21 @@ func TestParseTitle(t *testing.T) {
 	}
 }
 
+func TestIssue(t *testing.T) {
+	for title, want := range map[string]bool{
+		"Кстати (сезон 1, выпуск 99)": true,
+		"Маяк (Сезон 2, серия 3)":     true,
+		"Tower (season 1, episode 4)": true,
+		"Маяк. Сезон 2.":              false,
+		"Выпуск 99":                   false,
+		"Последний выпуск (1999)":     false,
+	} {
+		if got := film(1, title, 2020, 0).Issue(); got != want {
+			t.Errorf("%q: %v", title, got)
+		}
+	}
+}
+
 func TestKey(t *testing.T) {
 	for _, p := range [][2]string{
 		{"Ёжик в тумане!", "ежик   В тумане"},

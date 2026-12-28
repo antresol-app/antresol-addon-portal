@@ -96,7 +96,7 @@ func ofKind(it portal.Item, kind string) bool {
 	if kind == "series" {
 		return it.Multi()
 	}
-	return it.Type == "stream"
+	return it.Type == "stream" && !it.Issue()
 }
 
 // appCatalog: GET /api/app/catalog?kind=
@@ -472,6 +472,9 @@ func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Req
 			}
 			return nil, false, err
 		}
+		if soon != nil && l.Next != "" && l.Next != at.Page {
+			a.readAhead(ctx, lib, req.Page(l.Next))
+		}
 		for ; at.At < len(l.Items); at.At++ {
 			it := l.Items[at.At]
 			if soon != nil && it.Seasonless() {
@@ -527,6 +530,21 @@ func (a *API) walk(ctx, soon context.Context, lib *portal.Client, req portal.Req
 		}
 	}
 	return out, true, nil
+}
+
+// readAhead has the library's next page read, and judged, while this one is
+// walked: a genre may hold few titles of the kind a page. The library's client
+// keeps the page for the walk.
+func (a *API) readAhead(ctx context.Context, lib *portal.Client, req portal.Request) {
+	a.looking.Add(1)
+	go func(ctx context.Context) {
+		defer a.looking.Done()
+		ctx, cancel := context.WithTimeout(ctx, lookupBudget)
+		defer cancel()
+		if l, err := lib.CatalogPage(ctx, req); err == nil {
+			a.checkNext(ctx, lib, l.Items)
+		}
+	}(context.WithoutCancel(ctx))
 }
 
 // checkNext starts the verdicts on the first entries ahead that need one.

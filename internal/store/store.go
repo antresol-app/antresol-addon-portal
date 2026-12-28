@@ -1,5 +1,6 @@
-// Package store keeps the addon's two files in its data folder: the link
-// (settings.json) and where each profile stopped (progress.json). Both are
+// Package store keeps the addon's files in its data folder: the link
+// (settings.json), where each profile stopped (progress.json) and which
+// entries were found to be films (verdicts.json). They are
 // readable by the addon's user only.
 package store
 
@@ -51,6 +52,8 @@ type Store struct {
 	data struct {
 		Profiles map[string]*profile `json:"profiles"`
 	}
+	verdicts map[Named]verdict
+	unsaved  bool
 }
 
 // Open reads the store in dir (empty when it has none yet).
@@ -66,6 +69,7 @@ func Open(dir string) (*Store, error) {
 	if s.data.Profiles == nil {
 		s.data.Profiles = map[string]*profile{}
 	}
+	s.readVerdicts()
 	return s, nil
 }
 
