@@ -1,9 +1,12 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -219,10 +222,65 @@ func object(raw json.RawMessage) (map[string]any, bool) {
 
 // answer is the outer shape every response has.
 type answer struct {
-	Type     string            `json:"type"`
-	Items    []json.RawMessage `json:"items"`
-	Count    any               `json:"count"`
-	Controls json.RawMessage   `json:"controls"`
+	Type     string          `json:"type"`
+	Items    entries         `json:"items"`
+	Count    any             `json:"count"`
+	Controls json.RawMessage `json:"controls"`
+}
+
+// entries are a list's rows. A page past the last one may hold nothing in their
+// place, and a list with gaps comes as an object of numbered rows.
+type entries []json.RawMessage
+
+func (e *entries) UnmarshalJSON(raw []byte) error {
+	*e = nil
+	switch kindOf(raw) {
+	case "array":
+		return json.Unmarshal(raw, (*[]json.RawMessage)(e))
+	case "object":
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return err
+		}
+		at := make([]int, 0, len(m))
+		for k := range m {
+			n, err := strconv.Atoi(k)
+			if err != nil {
+				return errors.New("items is an object")
+			}
+			at = append(at, n)
+		}
+		slices.Sort(at)
+		for _, n := range at {
+			*e = append(*e, m[strconv.Itoa(n)])
+		}
+		return nil
+	case "null", "false", "empty text":
+		return nil
+	}
+	return errors.New("items is " + kindOf(raw))
+}
+
+// kindOf names what a JSON value is, and nothing of what it holds.
+func kindOf(raw []byte) string {
+	raw = bytes.TrimSpace(raw)
+	switch {
+	case len(raw) == 0:
+		return "nothing"
+	case raw[0] == '[':
+		return "array"
+	case raw[0] == '{':
+		return "object"
+	case string(raw) == `""`:
+		return "empty text"
+	case raw[0] == '"':
+		return "text"
+	case string(raw) == "null", string(raw) == "true", string(raw) == "false":
+		return string(raw)
+	case raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9':
+		return "number"
+	}
+	return "not JSON"
 }
 
 func listOf(a answer) List {

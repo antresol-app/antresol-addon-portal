@@ -90,38 +90,63 @@ func (a *API) warmRound(ctx context.Context, lib *portal.Client) bool {
 	genres := root.Filters[g].Options
 	log.Printf("portal: genres ahead: %d genres", len(genres))
 	began := time.Now()
-	lists, kept, titles, failed, refused, unknown := 0, 0, 0, 0, 0, 0
+	type list struct {
+		kind string
+		n    int // the genre's place
+	}
+	var all []list
 	for _, kind := range []string{"series", "movie"} {
-		for i, o := range genres {
+		for i := range genres {
+			all = append(all, list{kind, i})
+		}
+	}
+	read, kept, titles, refused, unknown := 0, 0, 0, 0, 0
+	missed := all
+	// what the library failed at is asked for once more at the end: it may only
+	// have stumbled
+	for again := range 2 {
+		todo := missed
+		if again > 0 && len(todo) > 0 {
+			select {
+			case <-time.After(a.warmSoon):
+			case <-ctx.Done():
+			}
+		}
+		missed, unknown = nil, 0
+		for _, x := range todo {
 			if ctx.Err() != nil {
 				break
 			}
-			query := listQuery(lib, kind, genreID(o.Request), "")
+			o := genres[x.n]
+			query := listQuery(lib, x.kind, genreID(o.Request), "")
 			if a.freshHead(query) {
 				kept++
 				continue
 			}
-			n, un, err := a.readHead(ctx, lib, portal.Request(nil).With(o.Request), kind, query)
+			n, un, err := a.readHead(ctx, lib, portal.Request(nil).With(o.Request), x.kind, query)
 			unknown += un
 			if err != nil {
 				// this list only: the others may well be read
 				if errors.Is(err, portal.ErrRefused) {
 					refused++
 				} else {
-					failed++
+					missed = append(missed, x)
 				}
-				log.Printf("portal: genres ahead: genre %d of %d, %s: not read: %v", i+1, len(genres), kind, err)
+				log.Printf("portal: genres ahead: genre %d of %d, %s: stopped after %d titles: %v", x.n+1, len(genres), x.kind, n, err)
 				continue
 			}
+			if un > 0 {
+				missed = append(missed, x)
+			}
 			titles += n
-			if lists++; lists%warmSaved == 0 {
+			if read++; read%warmSaved == 0 {
 				a.cfg.Store.SaveHeads()
 			}
 		}
 	}
-	log.Printf("portal: genres ahead: done in %s: %d lists read (%d titles), %d were fresh, not read: %d, refused: %d, entries unanswered: %d",
-		time.Since(began).Round(time.Second), lists, titles, kept, failed, refused, unknown)
-	return failed+unknown > 0 || ctx.Err() != nil
+	log.Printf("portal: genres ahead: done in %s: %d lists read (%d titles), %d were fresh, not read to the end: %d, refused: %d, entries unanswered: %d",
+		time.Since(began).Round(time.Second), read, titles, kept, len(missed), refused, unknown)
+	return len(missed) > 0 || ctx.Err() != nil
 }
 
 // unanswerable: the library did answer, and asking again brings the same.

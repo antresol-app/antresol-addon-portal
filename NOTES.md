@@ -1,7 +1,7 @@
-- In the apps' catalogue a genre opens at once with its first rows of films or series, also after a restart: they are collected ahead, kept on disk and brought up to date in the background.
-- An answer of the library that does not read is asked for again.
+- A page of the library with nothing in its list's place is taken for an empty one, and a numbered list is read: some genres stopped being read there.
+- What the library stumbled at is asked for again at the end of the same round; the log says what an answer that does not read looks like (never what it holds).
 
 ---
 
-- В каталоге приложений жанр сразу открывается с первыми рядами фильмов или сериалов, в том числе после перезапуска: они собираются заранее, хранятся на диске и обновляются в фоне.
-- Если ответ библиотеки не удалось разобрать, он запрашивается ещё раз.
+- Страница библиотеки без списка считается пустой, а пронумерованный список читается: на таких ответах мог прерываться сбор жанров.
+- То, что библиотека не отдала, запрашивается ещё раз в конце того же обхода. В журнале видно, как устроен ответ, который не удалось разобрать, но не его содержимое.

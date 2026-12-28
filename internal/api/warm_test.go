@@ -52,9 +52,25 @@ func TestAheadGoesOnPastAFailure(t *testing.T) {
 	if _, err := lib.Root(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	fails.Store(2) // the first genre's page, and the same asked again
+	fails.Store(1 << 20)
 	if !w.api.warmRound(t.Context(), lib) {
-		t.Error("a round with a failure says nothing was missed")
+		t.Error("a round with failures says nothing was missed")
+	}
+	w.linked() // past the failures kept
+	lib = w.api.client.Load()
+	if _, err := lib.Root(t.Context()); err == nil {
+		t.Fatal("the library is up")
+	}
+	fails.Store(0)
+	w.linked()
+	lib = w.api.client.Load()
+	if _, err := lib.Root(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lib.FailureKept = 0
+	fails.Store(2) // the first genre's page, and the same asked again: read at the round's end
+	if w.api.warmRound(t.Context(), lib) {
+		t.Error("what the library stumbled at was not read again")
 	}
 	w.api.WaitOffers()
 	if m.asked.Load() == 0 {

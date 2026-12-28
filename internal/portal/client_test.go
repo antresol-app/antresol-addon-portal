@@ -224,3 +224,38 @@ func TestFewRequestsAtOnceAndOneForTheSame(t *testing.T) {
 		t.Errorf("%d requests for 6 searches", f.count())
 	}
 }
+
+// A page with nothing in its list's place is an empty one, and numbered rows
+// are a list; an answer that is no list says what is wrong, without its words.
+func TestOddLists(t *testing.T) {
+	const row = `{"type":"stream","title":"Слово","fid":11}`
+	for body, want := range map[string]int{
+		`{"type":"category","items":null}`:                               0,
+		`{"type":"category"}`:                                            0,
+		`{"type":"category","items":false}`:                              0,
+		`{"type":"category","items":{}}`:                                 0,
+		`{"type":"category","items":{"10":` + row + `,"2":` + row + `}}`: 2,
+	} {
+		_, c := serve(t, func(map[string]any) (int, string) { return 200, body })
+		l, err := c.List(context.Background(), Request{"cmd": "flicks"})
+		if err != nil || len(l.Items) != want || l.Next != "" {
+			t.Errorf("%s: %v %v", body, l, err)
+		}
+	}
+	for body, why := range map[string]string{
+		`<b>Слово</b>{"type":"category"}`:     "not JSON of 36 bytes",
+		`{"type":"category","items":"Слово"}`: "type text, items text, count missing",
+		`{"слово":1}`:                         "type missing, items missing",
+		`["Слово"]`:                           "array of",
+	} {
+		_, c := serve(t, func(map[string]any) (int, string) { return 200, body })
+		_, err := c.List(context.Background(), Request{"cmd": "flicks"})
+		if !errors.Is(err, ErrBadAnswer) || !strings.Contains(err.Error(), why) || strings.Contains(strings.ToLower(err.Error()), "слово") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	_, c := serve(t, func(map[string]any) (int, string) { return 404, "" })
+	if _, err := c.List(context.Background(), Request{"cmd": "flicks"}); err == nil || !strings.Contains(err.Error(), "status 404") {
+		t.Error(err)
+	}
+}

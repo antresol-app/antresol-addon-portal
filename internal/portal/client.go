@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,6 +52,9 @@ type Client struct {
 	http *http.Client
 	now  func() time.Time
 	sem  chan struct{}
+	// FailureKept is how long a failure is answered again without asking.
+	FailureKept time.Duration
+
 	lane chan struct{} // the catalogue's own bound, within sem's
 
 	mu    sync.Mutex
@@ -70,7 +76,8 @@ func NewClient(link Link, hc *http.Client) *Client {
 	c := *hc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{link: link, http: &c, now: time.Now, sem: make(chan struct{}, atOnce),
-		lane: make(chan struct{}, listsAtOnce), cache: map[string]*call{}}
+		FailureKept: errorTTL,
+		lane:        make(chan struct{}, listsAtOnce), cache: map[string]*call{}}
 }
 
 // Link is the library's link.
@@ -144,7 +151,7 @@ func (c *Client) run(lane chan struct{}, req Request, cl *call, ttl time.Duratio
 	}
 	c.mu.Lock()
 	if cl.err != nil {
-		ttl = errorTTL
+		ttl = c.FailureKept
 	}
 	cl.expires = c.now().Add(ttl)
 	c.mu.Unlock()
@@ -180,20 +187,20 @@ func (c *Client) send(ctx context.Context, req Request) ([]byte, error) {
 	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 		return nil, ErrNoAnswer
 	case resp.StatusCode != http.StatusOK:
-		return nil, ErrBadAnswer
+		return nil, bad("status " + strconv.Itoa(resp.StatusCode))
 	}
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return nil, ErrNoAnswer
 	}
 	if len(out) > maxAnswer {
-		return nil, ErrBadAnswer
+		return nil, bad("too long")
 	}
 	var head struct {
 		Type any `json:"type"`
 	}
 	if json.Unmarshal(out, &head) != nil {
-		return nil, ErrBadAnswer
+		return nil, bad(kindOf(out) + " of " + strconv.Itoa(len(out)) + " bytes, does not read")
 	}
 	// a refusal comes with status 200: {"type":"error", …}
 	if head.Type == typeError {
@@ -206,14 +213,38 @@ func (c *Client) answer(ctx context.Context, req Request, ttl time.Duration) (an
 	return parse(c.ask(ctx, req, ttl, false))
 }
 
+// bad is ErrBadAnswer with what is wrong with it: never a word of the answer.
+func bad(why string) error { return fmt.Errorf("%w (%s)", ErrBadAnswer, why) }
+
+// shape says which of a list's fields an answer has, and of what kind.
+func shape(raw []byte) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return kindOf(raw)
+	}
+	var out []string
+	for _, k := range []string{"type", "items", "count", "controls"} {
+		kind := "missing"
+		if v, ok := m[k]; ok {
+			kind = kindOf(v)
+		}
+		out = append(out, k+" "+kind)
+	}
+	return strings.Join(out, ", ")
+}
+
 // parse is the outer shape of what ask returns.
 func parse(raw []byte, err error) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
 	var a answer
-	if json.Unmarshal(raw, &a) != nil || a.Items == nil {
-		return answer{}, ErrBadAnswer
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return answer{}, bad(shape(raw))
+	}
+	// an answer of another shape altogether; one that is a list may be empty
+	if a.Items == nil && a.Type == "" {
+		return answer{}, bad(shape(raw))
 	}
 	return a, nil
 }
