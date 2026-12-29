@@ -2,7 +2,7 @@
 // that loads more as it is scrolled. What is chosen lives in the address, so
 // Back returns to it; a title opens in a sheet over the grid.
 import { Icon, ui, useDebounced, useUser } from '@antresol/addon-sdk'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { errorText, getCatalog, getList, search, type Card, type Catalog } from '../api'
 import { useT } from '../i18n'
@@ -105,12 +105,21 @@ function Browse({ catalog }: { catalog: Catalog }) {
   }
 
   // what is typed becomes the address once it rests
+  const settled = useRef(query) // the search both the field and the address had last
   useEffect(() => {
     if (wanted === query) return
+    settled.current = wanted
     change((p) => (wanted ? p.set('q', wanted) : p.delete('q')))
     // only a new text moves the address
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted])
+
+  // the address moved without the field (a folder opened, Back): the field follows
+  useEffect(() => {
+    if (query === settled.current) return
+    settled.current = query
+    setTyped(query)
+  }, [query])
 
   // the provider's filters run over its whole library: with one chosen no
   // section is, and choosing a section drops them

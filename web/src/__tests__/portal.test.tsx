@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../index'
 import { Library } from '../pages/Library'
@@ -134,6 +134,62 @@ describe('pages', () => {
     fireEvent.change(screen.getByLabelText('Поиск'), { target: { value: ' маяк ' } })
     await screen.findByText('Маяк', {}, { timeout: 2000 })
     expect(api.calls.filter((c) => c.path.startsWith('search'))).toHaveLength(1)
+  })
+
+  it('the search field follows the address when a folder is opened, and Back', async () => {
+    serve({
+      'GET catalog': catalog,
+      'GET search?q=abc': { items: [{ type: 'folder', ref: 'R', title: 'Папка' }], next: '' },
+      'GET list?ref=R': { items: [film(3, 'Внутри')], next: '' },
+    })
+    let back = () => {}
+    const Back = () => {
+      const navigate = useNavigate()
+      back = () => navigate(-1)
+      return null
+    }
+    page(
+      <>
+        <Library />
+        <Back />
+      </>,
+      '/addons/portal/library?q=abc',
+    )
+    const field = () => screen.getByLabelText<HTMLInputElement>('Поиск').value
+    fireEvent.click(await screen.findByText('Папка'))
+    expect(where).toBe('/addons/portal/library?dir=R')
+    expect(field()).toBe('')
+    act(() => back())
+    expect(where).toBe('/addons/portal/library?q=abc')
+    expect(field()).toBe('abc')
+    // the same when what is typed has come to rest in between
+    const rest = () => act(() => new Promise((r) => setTimeout(r, 700)))
+    await rest()
+    fireEvent.click(await screen.findByText('Папка'))
+    await rest()
+    expect(field()).toBe('')
+    act(() => back())
+    await rest()
+    expect(where).toBe('/addons/portal/library?q=abc')
+    expect(field()).toBe('abc')
+  })
+
+  it('what is typed on while a search starts stays in the field', async () => {
+    serve({
+      'GET catalog': catalog,
+      'GET list?cat=1': { items: [film(1, 'Первый')], next: '' },
+      'GET search?q=ab': { items: [film(7, 'Найдено')], next: '' },
+      'GET search?q=abc': { items: [film(8, 'Точнее')], next: '' },
+    })
+    page(<Library />, '/addons/portal/library')
+    await screen.findByText('Первый')
+    const type = (value: string) => fireEvent.change(screen.getByLabelText('Поиск'), { target: { value } })
+    type('ab')
+    await waitFor(() => expect(where).toContain('q=ab'), { timeout: 2000 })
+    type('abc')
+    await screen.findByText('Найдено')
+    expect(screen.getByLabelText<HTMLInputElement>('Поиск').value).toBe('abc')
+    await screen.findByText('Точнее', {}, { timeout: 2000 })
   })
 
   it('says when no link is set, and offers the admin the settings', async () => {
