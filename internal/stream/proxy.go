@@ -31,6 +31,10 @@ const (
 	sessionLife = 12 * time.Hour
 	perProfile  = 2
 	inAll       = 6
+	// sessionRest: with inAll sessions, one without a request for this long
+	// makes room for a new one (a player that was killed ends none). Longer
+	// than a player's buffer lasts.
+	sessionRest = 15 * time.Minute
 
 	maxPlaylist = 8 << 20
 	maxImage    = 8 << 20
@@ -115,7 +119,8 @@ func (p *Proxy) drop(s *session) { // p.mu held
 
 // Open starts a session of profile uid for the playlist at raw, keeping what
 // c says; root (from Probe) saves the first fetch. The profile's oldest
-// session goes when it has two. The answer is the session and the client
+// session goes when it has two; when all profiles together have inAll, the one
+// silent longest goes if it has rested for sessionRest. The answer is the session and the client
 // path of its playlist.
 func (p *Proxy) Open(uid, raw string, c Choice, root *Playlist) (string, string, error) {
 	now := p.now()
@@ -141,7 +146,16 @@ func (p *Proxy) Open(uid, raw string, c Choice, root *Playlist) (string, string,
 		mine = append(mine[:oldest], mine[oldest+1:]...)
 	}
 	if len(p.sessions) >= inAll {
-		return "", "", ErrBusy
+		var resting *session
+		for _, s := range p.sessions {
+			if s.inflight == 0 && now.Sub(s.last) >= sessionRest && (resting == nil || s.last.Before(resting.last)) {
+				resting = s
+			}
+		}
+		if resting == nil {
+			return "", "", ErrBusy
+		}
+		p.drop(resting)
 	}
 	b := make([]byte, 16)
 	rand.Read(b)

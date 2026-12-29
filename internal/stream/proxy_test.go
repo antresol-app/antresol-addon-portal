@@ -189,6 +189,52 @@ func TestProxySessionsAreFew(t *testing.T) {
 	}
 }
 
+// Sessions of players that were killed do not keep other profiles out for an
+// hour; one that plays is never dropped for another.
+func TestProxyRestingSessionMakesRoom(t *testing.T) {
+	u := newUpstream(t, nil)
+	p := proxyFor(u)
+	now := time.Now()
+	p.now = func() time.Time { return now }
+	roots := map[string]string{}
+	for _, name := range []string{"a1", "a2", "b1", "b2", "c1", "c2"} {
+		_, roots[name], _ = p.Open(name[:1], u.master(), Choice{}, nil)
+	}
+	open := func(uid string) error {
+		_, _, err := p.Open(uid, u.master(), Choice{}, nil)
+		return err
+	}
+	now = now.Add(sessionRest - time.Minute)
+	if err := open("d"); err != ErrBusy {
+		t.Fatalf("before a session has rested: %v", err)
+	}
+	// all but b1 play on; b1 is the one silent longest
+	for name, root := range roots {
+		if name != "b1" {
+			get(p, name[:1], root)
+		}
+	}
+	now = now.Add(2 * time.Minute)
+	if err := open("d"); err != nil {
+		t.Fatalf("with a resting session: %v", err)
+	}
+	for name, root := range roots {
+		if w := get(p, name[:1], root); (w.Code == 410) != (name == "b1") {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	// a request that still runs keeps its session, however long it takes
+	p.mu.Lock()
+	for _, s := range p.sessions {
+		s.inflight++
+	}
+	p.mu.Unlock()
+	now = now.Add(sessionRest * 2)
+	if err := open("e"); err != ErrBusy {
+		t.Errorf("dropped a session that plays: %v", err)
+	}
+}
+
 func TestProxyRefusesTheHomeNetwork(t *testing.T) {
 	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("the home network was reached")
