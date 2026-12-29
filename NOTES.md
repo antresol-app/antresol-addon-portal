@@ -1,7 +1,7 @@
-- A genre with few series among its films is read further ahead, so it opens with full rows. What was found is kept, and the next reading goes on from there.
-- A broken last page of the library's list is taken for the list's end; the log says where such an answer breaks.
+- The library's search field follows the address: after a folder is opened from the results, or on Back, it no longer keeps the old text, and the same text can be searched again.
+- A player that was killed no longer keeps another profile out for an hour: when too many streams are running, one that nobody has asked about for 15 minutes makes room.
 
 ---
 
-- Жанр, в котором среди фильмов мало сериалов, заранее читается дальше и открывается с полными рядами. Найденное сохраняется, и следующее чтение идёт с того же места.
-- Испорченная последняя страница списка библиотеки считается его концом. В журнале видно, в каком месте ломается такой ответ.
+- Поле поиска в библиотеке следует за адресом: после открытия папки из результатов или кнопки «Назад» в нём не остаётся старый текст, и тот же запрос можно искать снова.
+- Закрытый аварийно плеер больше не мешает другому профилю целый час: когда потоков слишком много, место освобождает тот, о котором никто не спрашивал 15 минут.
